@@ -28,12 +28,13 @@ Ohne `-p:BuildNet8=true` wird auch net481 gebaut, was unter Linux scheitert.
 bauen; sie werden am PR vom Windows-Workflow `.github/workflows/dotnet.yml` geprüft.
 Wenn du dort etwas änderst, weise im PR ausdrücklich darauf hin.
 
-## Arbeiten über GitHub (@claude in Issues/PRs)
+## Arbeiten über GitHub (AI Coding Agent: `@claude` = Claude, `@mistral` = Mistral)
 - Antworte in Issues und PRs auf Deutsch.
-- Nie direkt auf `main` pushen. Änderungen nur auf dem eigenen `claude/...`-Branch;
-  gemergt wird nach Review durch einen Menschen.
-- Ist eine Anforderung unklar, stelle die Rückfrage als Kommentar im Issue, statt
-  zu raten.
+- Nicht selbst committen oder pushen: Das übernimmt der Workflow `ai-agent.yml`
+  (Branch `ai/issue-…` plus Pull Request bzw. Commit auf den PR-Branch); gemergt
+  wird nach Review durch einen Menschen.
+- Ist eine Anforderung unklar, ändere nichts und formuliere die Rückfragen in deiner
+  Zusammenfassung, statt zu raten.
 - Vor dem Push die passenden Tests/Builds von oben ausführen und das Ergebnis im
   Kommentar nennen. Neue Logik in `libEDSsharp` bekommt Tests in `Tests/`.
 - Keine neuen NuGet-Pakete und keine Änderungen an Workflows, Release-Skripten
