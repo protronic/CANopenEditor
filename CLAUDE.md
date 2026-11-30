@@ -30,8 +30,9 @@ Wenn du dort etwas änderst, weise im PR ausdrücklich darauf hin.
 
 ## Arbeiten über GitHub (AI Coding Agent: Labels `ai:claude`, `ai:claude-opus`, `ai:mistral`, `ai:mistral-large` bzw. Kommentar `@…`)
 - Antworte in Issues und PRs auf Deutsch.
-- Größere Aufträge in unabhängige Teilaufgaben zerlegen und diese parallel an `worker`-Subagenten
-  geben (verschiedene Dateien pro Worker); kleine Aufträge direkt erledigen.
+- Größere Aufträge in unabhängige Teilaufgaben zerlegen und diese parallel an Subagenten geben
+  (`worker` für anspruchsvolle, `worker-fast` für einfache Teile; verschiedene Dateien pro Worker);
+  kleine Aufträge direkt erledigen.
 - Nicht selbst committen oder pushen: Das übernimmt der Workflow `ai-agent.yml`
   (Branch `ai/issue-…` plus Pull Request bzw. Commit auf den PR-Branch); gemergt
   wird nach Review durch einen Menschen.
