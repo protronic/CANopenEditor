@@ -28,7 +28,7 @@ Ohne `-p:BuildNet8=true` wird auch net481 gebaut, was unter Linux scheitert.
 bauen; sie werden am PR vom Windows-Workflow `.github/workflows/dotnet.yml` geprüft.
 Wenn du dort etwas änderst, weise im PR ausdrücklich darauf hin.
 
-## Arbeiten über GitHub (AI Coding Agent: `@claude` = Claude, `@mistral` = Mistral)
+## Arbeiten über GitHub (AI Coding Agent: Label `ai:claude`/`ai:mistral` oder Kommentar `@claude`/`@mistral`)
 - Antworte in Issues und PRs auf Deutsch.
 - Nicht selbst committen oder pushen: Das übernimmt der Workflow `ai-agent.yml`
   (Branch `ai/issue-…` plus Pull Request bzw. Commit auf den PR-Branch); gemergt
