@@ -47,7 +47,8 @@ namespace libEDSsharp
         public ExporterDescriptor[] GetExporters()
         {
             return new ExporterDescriptor[] {
-                new ExporterDescriptor("CanOpen XDD v1.1", new string[] { ".xdd" }, 0, delegate (string filepath, List<EDSsharp> edss)
+                // .xui: meta project (user interface with display texts), XDD 1.1 content, see docs/meta-texts.md
+                new ExporterDescriptor("CanOpen XDD v1.1", new string[] { ".xdd", ".xui" }, 0, delegate (string filepath, List<EDSsharp> edss)
                 {
                     var e = new CanOpenXDD_1_1();
                     e.WriteXML(filepath,edss[0],false,false);

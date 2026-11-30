@@ -296,7 +296,12 @@ namespace EDSSharp
 
             if(exporterDef == null)
             {
-                throw new Exception("Unable to find matching exporter)");
+                // Report clearly instead of throwing: the generic exception handler
+                // in Main would print a misleading "Invalid EDS INFILE."
+                Program.WriteError($"Unable to find matching exporter for '{Path.GetFileName(outpath)}'"
+                    + (outType != "" ? $" and type '{outType}'." : ". Use --type to select one."));
+                PrintHelpText();
+                Environment.Exit(1);
             }
 
             var edss = new List<EDSsharp> { eds };
@@ -320,7 +325,7 @@ namespace EDSSharp
             {
                 foreach (var type in exporter.Filetypes)
                 {
-                    if (type == outFiletype)
+                    if (string.Equals(type, outFiletype, StringComparison.OrdinalIgnoreCase))
                     {
                         exporterMatchingFiletype.Add(exporter);
                         break;
@@ -328,21 +333,42 @@ namespace EDSSharp
                 }
             }
 
-            if (exporterMatchingFiletype.Count == 1)
-            {
-                //If only one match we use that one.
-                return exporterMatchingFiletype[0];
-            }
-
-            //If multiple or zero matches use type
+            //Exporter selected by --type (description without spaces)
+            ExporterDescriptor exporterMatchingType = null;
             foreach (var exporter in exporters)
             {
                 if (exporter.Description.Replace(" ", null) == outType)
                 {
-                    return exporter;
+                    exporterMatchingType = exporter;
+                    break;
                 }
             }
-            return null;
+
+            if (outType != "" && exporterMatchingType == null)
+            {
+                Program.WriteError($"Unknown exporter type '{outType}'.");
+                return null;
+            }
+
+            if (exporterMatchingFiletype.Count == 1)
+            {
+                //If only one match we use that one.
+                if (exporterMatchingType != null && exporterMatchingType != exporterMatchingFiletype[0])
+                {
+                    Console.WriteLine($"WARNING :Exporter type '{outType}' does not match the extension '{outFiletype}', "
+                        + $"using {exporterMatchingFiletype[0].Description.Replace(" ", null)} instead.");
+                }
+                return exporterMatchingFiletype[0];
+            }
+
+            //If multiple or zero matches use type
+            if (exporterMatchingType != null && outFiletype != ""
+                && !exporterMatchingType.Filetypes.Any(t => string.Equals(t, outFiletype, StringComparison.OrdinalIgnoreCase)))
+            {
+                Console.WriteLine($"WARNING :Exporter type '{outType}' does not support the extension '{outFiletype}' "
+                    + $"(supported: {string.Join(",", exporterMatchingType.Filetypes)}).");
+            }
+            return exporterMatchingType;
         }
 
         static void PrintHelpText()
@@ -356,7 +382,7 @@ namespace EDSSharp
             Console.WriteLine($"Example: {name} --export-project --infile project.xdd --outdir ./out");
             Console.WriteLine("");
             Console.WriteLine("FILE1 shall be a .xdd, .xui, .eds, .json, or .binpb file.");
-            Console.WriteLine("FILE2 shall have the extension of one of the supported exporters below.");
+            Console.WriteLine("FILE2 shall have the extension of one of the supported exporters below (.xui = XDD v1.1 meta project).");
             Console.WriteLine("EXPORTER shall be one of the listed exporters below IF AND ONLY IF multiple of them support your output file extension.");
             Console.WriteLine("");
             Console.WriteLine("Exporter types:");

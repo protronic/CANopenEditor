@@ -10,7 +10,7 @@ namespace Tests
     {
         string RunEDSSharp(string arguments)
         {
-            foreach (string file in new[] { "Legacy.c", "Legacy.h", "V4.c", "V4.h", "file.eds", "file.xpd",
+            foreach (string file in new[] { "Legacy.c", "Legacy.h", "V4.c", "V4.h", "file.eds", "file.xpd", "file.xui", "file.md",
                 "export_out/minimal_project.c", "export_out/minimal_project.h", "export_out/minimal_project.json" })
             {
                 if (File.Exists(file))
@@ -74,6 +74,28 @@ namespace Tests
             RunEDSSharp("--type CanOpenXDDv1.1 --infile minimal_project.xdd --outfile file.nxdd");
             string[] files = Directory.GetFiles(".", "file.nxdd");
             Assert.Single(files);
+        }
+        [Fact]
+        public void XddToXui()
+        {
+            // .xui (meta project) is XDD 1.1 content and needs no --type
+            RunEDSSharp("--infile minimal_project.xdd --outfile file.xui");
+            Assert.True(File.Exists("file.xui"));
+            Assert.NotNull(libEDSsharp.XddLoader.Load("file.xui"));
+        }
+        [Fact]
+        public void UnknownExporterTypeIsReported()
+        {
+            string output = RunEDSSharp("--type NoSuchExporter --infile minimal_project.xdd --outfile file.md");
+            Assert.False(File.Exists("file.md"));
+            Assert.DoesNotContain("Successful conversion", output);
+        }
+        [Fact]
+        public void MismatchingExporterTypeIsWarned()
+        {
+            string output = RunEDSSharp("--type DocumentationHTML --infile minimal_project.xdd --outfile file.eds");
+            Assert.True(File.Exists("file.eds"));
+            Assert.Contains("WARNING :Exporter type 'DocumentationHTML'", output);
         }
         [Fact]
         public void ExportProjectToCanOpenNodeAndJson()
