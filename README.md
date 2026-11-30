@@ -141,17 +141,17 @@ Contributors
                 </a>
             </td>
             <td align="center">
-                <a href="https://github.com/CANopenNode">
-                    <img src="https://avatars.githubusercontent.com/u/13575344?v=4" width="100;" alt="CANopenNode"/>
-                    <br />
-                    <sub><b>CANopenNode</b></sub>
-                </a>
-            </td>
-            <td align="center">
                 <a href="https://github.com/claude">
                     <img src="https://avatars.githubusercontent.com/u/81847?v=4" width="100;" alt="claude"/>
                     <br />
                     <sub><b>claude</b></sub>
+                </a>
+            </td>
+            <td align="center">
+                <a href="https://github.com/CANopenNode">
+                    <img src="https://avatars.githubusercontent.com/u/13575344?v=4" width="100;" alt="CANopenNode"/>
+                    <br />
+                    <sub><b>CANopenNode</b></sub>
                 </a>
             </td>
             <td align="center">
@@ -259,6 +259,13 @@ Contributors
                 </a>
             </td>
             <td align="center">
+                <a href="https://github.com/Frab012">
+                    <img src="https://avatars.githubusercontent.com/u/198879520?v=4" width="100;" alt="Frab012"/>
+                    <br />
+                    <sub><b>Frab012</b></sub>
+                </a>
+            </td>
+            <td align="center">
                 <a href="https://github.com/Sl-Alex">
                     <img src="https://avatars.githubusercontent.com/u/7002691?v=4" width="100;" alt="Sl-Alex"/>
                     <br />
@@ -286,20 +293,13 @@ Contributors
                     <sub><b>Barzello</b></sub>
                 </a>
             </td>
+		</tr>
+		<tr>
             <td align="center">
                 <a href="https://github.com/rcolatobe">
                     <img src="https://avatars.githubusercontent.com/u/86854948?v=4" width="100;" alt="rcolatobe"/>
                     <br />
                     <sub><b>rcolatobe</b></sub>
-                </a>
-            </td>
-		</tr>
-		<tr>
-            <td align="center">
-                <a href="https://github.com/Frab012">
-                    <img src="https://avatars.githubusercontent.com/u/198879520?v=4" width="100;" alt="Frab012"/>
-                    <br />
-                    <sub><b>Frab012</b></sub>
                 </a>
             </td>
             <td align="center">
