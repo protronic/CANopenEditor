@@ -16,7 +16,7 @@ to the `AGENTS.md` in the root of the firmware repository. Adapt the paths in
 | File | Origin | Edit? |
 |---|---|---|
 | `<device>.xdd` | Object dictionary, edited in the CANopen Editor | only in the editor |
-| `<device>.xui` | User interface file: the texts, edited in the tab *User Interface* of the editor | only in the editor |
+| `<device>.xui` | User interface file: the texts, edited in the tab *Localization* of the editor | only in the editor |
 | `meta.c`, `meta.h` | Generated from the `.xui` by EDSSharp: all texts as constant tables | **never** |
 | `meta_glyphs.txt` | Generated: every character used in the exported texts, for the font converter | never |
 | `meta.json` | Generated: all texts including descriptions, for web pages; not used in firmware | never |
@@ -72,11 +72,14 @@ to the `AGENTS.md` in the root of the firmware repository. Adapt the paths in
    reading functions may be called from any task.
 9. **Not everything is in the firmware.**
    - `label`, `unit` and value texts: every entry that has them.
-   - `tooltip`: only entries with *also in firmware* ticked in the editor.
+   - `tooltip`: only entries with *Include in firmware* ticked at the tooltip
+     in the editor.
    - `description`: never; it is in `meta.json` for web pages.
-   - Entries with *On display* unticked: not at all. They have no constant and
-     `meta_find()` returns `META_ID_NONE`. If the display needs such an
-     entry, it has to be switched on in the editor.
+   - Entries with *Export to firmware (meta.c)* unticked (a dash in the column
+     *FW* of the editor): not at all. They have no constant and `meta_find()`
+     returns `META_ID_NONE`. If the display needs such an entry, it has to be
+     switched on in the editor. Hiding an entry in the editor (*Hide*) only
+     affects the editor's list, not the firmware.
 
 ## API
 
@@ -260,8 +263,8 @@ void ui_language_restore(const char *code)
 
 ## Long labels
 
-A label may be as long as the user interface file allows (*Max. label* in its
-settings, 32 characters by default), and translations differ in length. Lay
+A label may be as long as the user interface file allows (*Max. label* under
+*Settings* in the tab *Localization*, 32 characters by default), and translations differ in length. Lay
 out for the longest text, not for the one you see.
 
 - Give labels a width (or `lv_obj_set_flex_grow()`) and a long mode:
@@ -306,8 +309,8 @@ EDSSharp --export-project --infile <device>.xui --odfile <device>.xdd \
     --outdir <folder of meta.c> --glyphs <folder of meta.c>/meta_glyphs.txt
 ```
 
-- `EDSSharp` is `EDSSharp.exe` on Windows or `dotnet EDSSharp.dll`; it has to
-  be newer than release `protronic-v4.2.3.12` to read `.xui` files.
+- `EDSSharp` is `EDSSharp.exe` on Windows or `dotnet EDSSharp.dll`, release
+  `protronic-v4.2.3.13` or newer (older ones do not read `.xui` files).
 - Keep `--odfile`: it supplies the object dictionary addresses and their UI
   addresses. Without it EDSSharp looks for the object dictionary named in the
   `.xui` next to that file and, if it is not there, knows only the addresses
@@ -342,10 +345,10 @@ path. Nothing else is needed.
 
 | Symptom | Cause | What to do |
 |---|---|---|
-| `META_H…` is undefined | The entry was removed, is switched off (*On display*), has no texts, or uses the texts of another entry | Use `meta_find()` for an address that borrows texts; otherwise the entry has to be enabled or given texts in the editor |
-| Label stays empty | No text of this kind for the entry in any language, or tooltip without *also in firmware* | Fix in the editor and regenerate; report it if you cannot |
+| `META_H…` is undefined | The entry was removed, is not exported (*Export to firmware (meta.c)* unticked), has no texts, or uses the texts of another entry | Use `meta_find()` for an address that borrows texts; otherwise the entry has to be enabled or given texts in the editor |
+| Label stays empty | No text of this kind for the entry in any language, or tooltip without *Include in firmware* | Fix in the editor and regenerate; report it if you cannot |
 | Text appears in the fallback language | No translation for the selected language | Translate in the editor (its *Checks* list the gaps) |
 | Boxes instead of characters | Font built before the text was added | Rebuild the fonts from `meta_glyphs.txt` |
 | Text does not change with the language | Widget not bound with the helper, or text copied before the change | Bind with `meta_lvgl_label()` / `meta_lvgl_dropdown()`, or update after `meta_lvgl_set_language()` |
 | Hard fault when a long label is drawn | Label switched to `LV_LABEL_LONG_DOT` after binding, or `lv_label_set_text_static()` with a meta text | Set the long mode first, then call `meta_lvgl_label()` |
-| Value shows without decimals or unit | No multiplier or unit for the entry | Set them in the editor (tab *User Interface*, *Unit* and *Multiplier*) |
+| Value shows without decimals or unit | No multiplier or unit for the entry | Set them in the editor (tab *Localization*, *Unit* and *Multiplier*) |

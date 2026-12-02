@@ -48,7 +48,7 @@ on its single parameter.
 |---|---|
 | `CO_text:<kind>:<language>` | The text, e.g. `name="CO_text:label:de" value="Kesseltemp."` |
 | `CO_metaRef` | Meta address, e.g. `0x1400` or `0x1400:01` (hexadecimal) |
-| `CO_textExport` | Comma separated text kinds exported into firmware in addition, e.g. `tooltip`; `none`: the entry is not shown on the display (see below) |
+| `CO_textExport` | Comma separated text kinds exported into firmware in addition, e.g. `tooltip`; `none`: the entry is not exported into firmware (see below) |
 | `CO_multiplier` | Multiplier from the raw value to the displayed value, e.g. `0.1` (invariant culture) |
 
 ```xml
@@ -123,15 +123,20 @@ Example: object 0x1401 with `CO_metaRef = 0x1400` uses the texts of 0x1400:01,
 
 A reference to a VAR without sub-index means the VAR.
 
-## Entries not shown on the display
+## Entries not exported into firmware
 
 A meta project usually starts as a copy of the object dictionary, but a display
 shows only some of the entries. `CO_textExport = none` marks an entry that is
-not shown: none of its texts are exported into firmware and editors may hide
-it. On an ARRAY or RECORD object `none` includes all its sub entries; on a sub
-entry it applies to that sub entry only. The texts stay in the file, so the
-entry can be shown again later. `none` may be combined with text kinds
-(`tooltip,none`); the kinds take effect again once `none` is removed.
+not needed in firmware: none of its texts are exported. On an ARRAY or RECORD
+object `none` includes all its sub entries; on a sub entry it applies to that
+sub entry only. The texts stay in the file, so the entry can be exported again
+later. `none` may be combined with text kinds (`tooltip,none`); the kinds take
+effect again once `none` is removed. CANopenEditor_Web shows this as the
+checkbox *Export to firmware (meta.c)* and the column *FW*.
+
+Whether an editor lists an entry is a separate matter: CANopenEditor_Web stores
+`CO_hidden = true` for entries hidden in its lists. The property has no effect
+on the export; libEDSsharp does not read it and does not write it back.
 
 Objects with `CO_disabled = true` in the meta project are not exported either.
 An object dictionary entry whose meta address leads to such an entry has no
