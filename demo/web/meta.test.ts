@@ -309,6 +309,50 @@ test('menus', () => {
     assert.ok(meta.warnings.includes("Menu 'Menu 2': 0x2106 has no entry with texts"));
 });
 
+test('access levels', () => {
+    const withLevels: DeviceJson = structuredClone(metaJson);
+    const objects = withLevels.objects!;
+    objects['2100'].meta!.accessRead = '1';                             // a VAR: write follows read
+    objects['2101'].meta!.accessWrite = '2';
+    objects['2000'].meta!.accessRead = '1';                             // an array: the default for its sub entries
+    objects['2000'].meta!.accessWrite = '2';
+    objects['2000'].subObjects!['02'].meta!.accessRead = '0';           // an explicit 0 overrides the array
+    objects['2000'].subObjects!['02'].meta!.accessWrite = '1';
+    objects['2102'].meta!.accessRead = '2';
+    objects['2102'].meta!.accessWrite = '0';                            // below read: read applies
+    objects['2400'].meta = { accessRead: '7', accessWrite: ' 1 ' };     // invalid counts as not set
+    const meta = new Meta(withLevels, { objects: { ...odJson.objects, ...objects } });
+    const levels = (entry: ReturnType<Meta['find']>) => `${meta.accessRead(entry)}/${meta.accessWrite(entry)}`;
+
+    assert.equal(Meta.ACCESS_LEVELS, 3);
+    assert.equal(levels(meta.find(0x2100)), '1/1');
+    assert.equal(levels(meta.find(0x2101)), '0/2');
+    assert.equal(levels(meta.findObject(0x2000)), '1/2');
+    assert.equal(levels(meta.find(0x2000, 1)), '1/2');
+    assert.equal(levels(meta.find(0x2000, 2)), '0/1');
+    assert.equal(levels(meta.find(0x2102)), '2/2');
+    assert.equal(levels(meta.find(0x2400)), '0/1');
+    assert.equal(levels(meta.find(0x2105)), '1/1');                     // uses the texts of 0x2100, and its levels
+    assert.equal(levels(meta.find(0x2001, 2)), '1/2');                  // UI address 0x2000:01
+    assert.equal(levels(undefined), '2/2');                             // a missing entry needs the highest level
+    assert.ok(meta.warnings.includes("0x2400:00: invalid read level '7' ignored"));
+
+    // menus: "Menu 1" has 0x2400 for everyone; "Menu 2" has 0x2101 (0), 0x2102 (2) and an entry without texts
+    assert.equal(meta.menuAccess(meta.menu('1')), 0);
+    assert.equal(meta.menuAccess(meta.menu('2')), 0);
+    assert.equal(meta.menuAccess(meta.menu('3')), 0);                   // empty: shown
+    assert.equal(meta.menuAccess(meta.mainMenu), 0);
+    assert.equal(meta.menuAccess(undefined), 2);
+    objects['2101'].meta!.accessRead = '1';
+    const stricter = new Meta(withLevels, { objects: { ...odJson.objects, ...objects } });
+    assert.equal(stricter.menuAccess(stricter.menu('2')), 1);           // nothing in it below level 1
+
+    // without levels everything is for everyone
+    const plain = new Meta(metaJson, odJson);
+    assert.equal(plain.accessRead(plain.find(0x2100)), 0);
+    assert.equal(plain.accessWrite(plain.find(0x2000, 1)), 0);
+});
+
 test('files without texts or menus', () => {
     const empty = new Meta({});
     assert.deepEqual(empty.languages, []);

@@ -647,6 +647,12 @@ namespace libEDSsharp
                         case MetaTexts.MultiplierProperty:
                             MetaOf(entry, subEntry, subLevel).Multiplier = prop.value ?? "";
                             break;
+                        case MetaTexts.AccessReadProperty:
+                            MetaOf(entry, subEntry, subLevel).AccessRead = prop.value ?? "";
+                            break;
+                        case MetaTexts.AccessWriteProperty:
+                            MetaOf(entry, subEntry, subLevel).AccessWrite = prop.value ?? "";
+                            break;
                         case "CO_disabled": entry.Disabled = prop.value == "true"; break;
                         case "CO_countLabel": entry.CountLabel = prop.value ?? ""; break;
                         case "CO_storageGroup": entry.StorageGroup = prop.value ?? ""; break;

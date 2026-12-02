@@ -246,6 +246,7 @@
             <q1:dataTypeIDRef uniqueIDRef="UID_ARR_2000" />
             <q1:property name="CO_text:label:de" value="Dig. Ausgänge" />
             <q1:property name="CO_text:label:en" value="Dig. outputs" />
+            <q1:property name="CO_accessWrite" value="1" />
           </q1:parameter>
           <q1:parameter uniqueID="UID_SUB_200000" access="const">
             <label lang="en">Highest sub-index supported</label>
@@ -381,6 +382,8 @@
             <q1:property name="CO_text:description:en" value="Bit mask of the outputs the controller may switch." />
             <q1:property name="CO_text:label:de" value="Ausgangsmaske" />
             <q1:property name="CO_text:label:en" value="Output mask" />
+            <q1:property name="CO_accessRead" value="1" />
+            <q1:property name="CO_accessWrite" value="2" />
           </q1:parameter>
           <q1:parameter uniqueID="UID_OBJ_2003">
             <label lang="en">Digitale Eingaenge</label>
@@ -472,6 +475,8 @@
             <q1:property name="CO_storageGroup" value="PERSIST_COMM" />
             <q1:property name="CO_text:label:de" value="Gerätename" />
             <q1:property name="CO_text:label:en" value="Device name" />
+            <q1:property name="CO_accessRead" value="1" />
+            <q1:property name="CO_accessWrite" value="2" />
           </q1:parameter>
           <q1:parameter uniqueID="UID_OBJ_2103" access="readWrite">
             <label lang="en">Filterzeit ms</label>
@@ -487,6 +492,7 @@
             <q1:property name="CO_text:label:de" value="Filterzeit" />
             <q1:property name="CO_text:label:en" value="Filter time" />
             <q1:property name="CO_text:unit:de" value="ms" />
+            <q1:property name="CO_accessWrite" value="1" />
           </q1:parameter>
         </q1:parameterList>
       </q1:ApplicationProcess>

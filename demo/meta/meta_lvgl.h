@@ -74,6 +74,30 @@ char *meta_lvgl_format(meta_id_t id, int32_t raw, char *buf, size_t size);
  */
 void meta_lvgl_set_language(meta_lang_t lang);
 
+/**
+ * Sets the access level of the current user: 0 (everyone, the state after
+ * start) to META_ACCESS_LEVELS - 1. How a user gets a level (PIN, key switch)
+ * is up to the firmware.
+ *
+ * Widgets that exist are not changed: after a change, delete the menus created
+ * with meta_lvgl_menu_create() and create them again, and update screens that
+ * depend on meta_lvgl_can_read() / meta_lvgl_can_write().
+ */
+void meta_lvgl_set_access_level(uint8_t level);
+
+/** Access level of the current user */
+uint8_t meta_lvgl_get_access_level(void);
+
+/** True if the current user may see the entry (level >= meta_access_read()) */
+bool meta_lvgl_can_read(meta_id_t id);
+
+/**
+ * True if the current user may change the value of the entry (level >=
+ * meta_access_write()). Whether the value can be written at all is decided by
+ * the object dictionary.
+ */
+bool meta_lvgl_can_write(meta_id_t id);
+
 #ifdef META_MENU_COUNT /* the project has a menu structure (tab "Menu Structure" of the editor) */
 
 /**
@@ -102,6 +126,10 @@ typedef void (*meta_lvgl_menu_item_cb_t)(lv_obj_t *row, const meta_menu_item_t *
  * for every submenu (a click opens its page) and a row for every entry, in the
  * order of the menu structure. The page titles in the header, the submenu
  * rows and the entry labels follow the language.
+ *
+ * Entries the current user may not see (meta_lvgl_can_read()) and submenus
+ * without anything to see for the current user (meta_menu_access()) are left
+ * out. The menu is built for the level that is set at this moment.
  *
  * @param parent Parent object.
  * @param root Menu shown first, usually META_MENU_MAIN.

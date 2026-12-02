@@ -218,6 +218,15 @@ namespace libEDSsharp
         /// Multiplier from the raw value to the displayed value, e.g. "0.1"; empty for 1
         /// </summary>
         public string CO_multiplier = "";
+        /// <summary>
+        /// Level a user needs to see the entry on a display or web page: "0" (everyone), "1" or "2";
+        /// empty if not set, see docs/meta-texts.md
+        /// </summary>
+        public string CO_accessRead = "";
+        /// <summary>
+        /// Level a user needs to change the value on a display or web page, as CO_accessRead; empty if not set
+        /// </summary>
+        public string CO_accessWrite = "";
 
         /// <summary>
         /// Deep clone
@@ -238,7 +247,9 @@ namespace libEDSsharp
                 CO_texts = new SortedDictionary<string, string>(CO_texts, StringComparer.Ordinal),
                 CO_metaRef = CO_metaRef,
                 CO_textExport = new List<string>(CO_textExport),
-                CO_multiplier = CO_multiplier
+                CO_multiplier = CO_multiplier,
+                CO_accessRead = CO_accessRead,
+                CO_accessWrite = CO_accessWrite
             };
         }
         /// <summary>
@@ -270,6 +281,8 @@ namespace libEDSsharp
                         case MetaTexts.MetaRefProperty: CO_metaRef = prop.value ?? ""; break;
                         case MetaTexts.TextExportProperty: CO_textExport = MetaTexts.SplitList(prop.value); break;
                         case MetaTexts.MultiplierProperty: CO_multiplier = prop.value ?? ""; break;
+                        case MetaTexts.AccessReadProperty: CO_accessRead = prop.value ?? ""; break;
+                        case MetaTexts.AccessWriteProperty: CO_accessWrite = prop.value ?? ""; break;
                         default:
                             string key = MetaTexts.TextKeyFromProperty(prop.name);
                             if (key != null)
@@ -286,7 +299,7 @@ namespace libEDSsharp
         /// <returns>XSD properties ready to use</returns>
         public property[] TextXdd()
         {
-            return MetaTexts.ToProperties(CO_texts, CO_metaRef, CO_textExport, CO_multiplier);
+            return MetaTexts.ToProperties(CO_texts, CO_metaRef, CO_textExport, CO_multiplier, CO_accessRead, CO_accessWrite);
         }
         /// <summary>
         /// Convert custom properties from EDS to XSD

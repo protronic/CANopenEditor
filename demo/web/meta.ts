@@ -19,6 +19,10 @@ export interface MetaTextsJson {
     textExport?: string[];
     /** Displayed value = raw value × multiplier, e.g. "0.1" */
     multiplier?: string;
+    /** Level a user needs to see the entry: "0" (everyone), "1" or "2"; "" if not set */
+    accessRead?: string;
+    /** Level a user needs to change the value, as accessRead; "" if not set */
+    accessWrite?: string;
 }
 
 /** Sub entry of an object in the JSON export */
@@ -131,6 +135,9 @@ export interface MetaMenu {
 interface Entry extends MetaEntry {
     readonly texts: Record<string, string>;
     readonly multiplierText: string;
+    /** Access levels with the level of the ARRAY or RECORD applied; write is at least read */
+    readonly read: number;
+    readonly write: number;
     values?: number[];
 }
 
@@ -143,6 +150,7 @@ interface Menu extends MetaMenu {
 }
 
 const MAIN_MENU_ID = '0';
+const ACCESS_LEVELS = 3;
 const ADDRESS = /^\s*(?:0x)?([0-9a-f]{1,4})\s*(?::\s*(?:0x)?([0-9a-f]{1,2}))?\s*$/i;
 const REAL_TYPES = ['REAL32', 'REAL64'];
 const INTEGER_TYPES = [
@@ -187,6 +195,9 @@ function exportOff(meta: MetaTextsJson | undefined): boolean {
  * so the result of find() can be passed on without a check. Check the text, not the entry.
  */
 export class Meta {
+    /** Number of access levels: 0 (everyone) to ACCESS_LEVELS - 1 */
+    static readonly ACCESS_LEVELS = ACCESS_LEVELS;
+
     /** Languages of the texts in the order of the file, e.g. ["de", "en"] */
     readonly languages: readonly string[];
     /** Language used where a text is missing in the selected language */
@@ -215,7 +226,7 @@ export class Meta {
         const metaObjects = meta.objects ?? {};
         this.od = od?.objects ?? metaObjects;
 
-        this.collectEntries(metaObjects);
+        this.collectEntries(metaObjects, warnings);
 
         const languages = (info.languages ?? []).filter((language) => language !== '');
         this.languages = languages.length > 0 ? languages : this.languagesOfTexts();
@@ -348,6 +359,32 @@ export class Meta {
         return Math.round(displayed / this.multiplier(entry));
     }
 
+    /**
+     * Level a user needs to see the entry: 0 (everyone) to ACCESS_LEVELS - 1. A sub entry without a level
+     * of its own has the level of its ARRAY or RECORD. The highest level for a missing entry, so that an
+     * entry without texts is not offered by accident.
+     */
+    accessRead(entry: MetaEntry | undefined): number {
+        return (entry as Entry | undefined)?.read ?? ACCESS_LEVELS - 1;
+    }
+
+    /** Level a user needs to change the value; never lower than accessRead(). Whether the value can be written at all says item.writable. */
+    accessWrite(entry: MetaEntry | undefined): number {
+        return (entry as Entry | undefined)?.write ?? ACCESS_LEVELS - 1;
+    }
+
+    /**
+     * Lowest level at which a menu shows something: an entry the user may see, or a submenu that shows
+     * something. 0 for a menu without entries and submenus; the highest level for a missing menu.
+     */
+    menuAccess(menu: MetaMenu | undefined): number {
+        if (!menu) {
+            return ACCESS_LEVELS - 1;
+        }
+        const levels = [...menu.items.map((item) => this.accessRead(item.entry)), ...menu.children.map((child) => this.menuAccess(child))];
+        return levels.length > 0 ? Math.min(...levels) : 0;
+    }
+
     /** Menu by identifier ("0" is the main menu), or undefined */
     menu(id: string): MetaMenu | undefined {
         return this.menus.find((menu) => menu.id === id);
@@ -404,13 +441,25 @@ export class Meta {
         return unit === undefined ? text : `${text} ${unit}`;
     }
 
-    private collectEntries(objects: Record<string, OdObjectJson>): void {
+    private collectEntries(objects: Record<string, OdObjectJson>, warnings: string[]): void {
+        // own level, else the one of the ARRAY or RECORD, else 0; an invalid value counts as not set
+        const level = (key: string, what: string, own: string | undefined, ofObject: string | undefined): number => {
+            const parse = (text: string | undefined): number | undefined => (/^\s*[0-2]\s*$/.test(text ?? '') ? Number(text) : undefined);
+            if ((own ?? '').trim() !== '' && parse(own) === undefined) {
+                warnings.push(`${key}: invalid ${what} level '${own}' ignored`);
+            }
+            return parse(own) ?? parse(ofObject) ?? 0;
+        };
         // the key tells a VAR ("0x2100:00") from an ARRAY or RECORD itself ("0x2001"); the address shown does not
         const add = (index: number, subIndex: number | null, address: string, name: string | undefined,
-                     meta: MetaTextsJson | undefined, off: boolean): void => {
-            this.entries.set(metaAddress(index, subIndex), {
+                     meta: MetaTextsJson | undefined, off: boolean, objectMeta?: MetaTextsJson): void => {
+            const key = metaAddress(index, subIndex);
+            const read = level(key, 'read', meta?.accessRead, objectMeta?.accessRead);
+            this.entries.set(key, {
                 index, subIndex, address, name: name ?? '', inFirmware: !off,
                 texts: meta?.texts ?? {}, multiplierText: meta?.multiplier ?? '',
+                // an entry that cannot be seen cannot be changed either
+                read, write: Math.max(read, level(key, 'write', meta?.accessWrite, objectMeta?.accessWrite)),
             });
         };
         for (const key of Object.keys(objects).sort()) {
@@ -429,7 +478,7 @@ export class Meta {
                 const sub = (object.subObjects ?? {})[subKey];
                 const subIndex = parseInt(subKey, 16);
                 if (!Number.isNaN(subIndex)) {
-                    add(index, subIndex, metaAddress(index, subIndex), sub.name, sub.meta, objectOff || exportOff(sub.meta));
+                    add(index, subIndex, metaAddress(index, subIndex), sub.name, sub.meta, objectOff || exportOff(sub.meta), object.meta);
                 }
             }
         }

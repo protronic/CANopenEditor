@@ -112,6 +112,14 @@ main loop).
     instead of writing (see "Recipes"). The access rights of an object (`ro`,
     `rw`) apply to access by SDO; firmware code can write every variable, so
     it is the code that has to leave read-only values alone.
+13. **Access levels belong to the user interface.** The read and write levels
+    of the `.xui` (who may see and change an entry on a display or web page,
+    see `meta/AGENTS.md`, rule 11) are not part of `OD.c` and not known to the
+    stack: an SDO client on the network reads and writes whatever the access
+    rights of the object allow. A node without display ignores them. If a
+    value must also be protected against writes from the network, that is a
+    requirement of its own: ask how it is to be unlocked, then extend the
+    entry and return `ODR_DATA_DEV_STATE` while it is locked.
 
 ## Recipes
 
@@ -359,6 +367,7 @@ only visible if the firmware routes `printf` somewhere (UART, SWO).
 | `OD_RAM.x…` or `OD_ENTRY_H…` is undefined | The object was renamed, moved to another storage group, or removed | Look the new name up in `OD.h` and adapt the code; if the object is gone, ask before restoring it |
 | `OD_MIN_H…` / `OD_MAX_H…` is undefined | *Export to C code* is not ticked at the limit, or the object was renamed (the constant ends with the name as in `OD_ENTRY_H…`) | Tick it in the editor and regenerate; adapt the name |
 | A value outside the limits of an object is accepted | CANopenNode does not check limits | Check in a write function of the firmware (rule 12) |
+| A value protected by a write level on the display can be changed by SDO | Access levels restrict the user interface, not the object dictionary | Intended; protecting it on the network is a separate requirement (rule 13) |
 | A value arrives by SDO but is not sent by PDO | Not mapped to a TPDO, transmission type synchronous without SYNC, or event-driven without event timer and without `OD_requestTPDO()` | Check the mapping and transmission type in the editor; request the TPDO on change (rule 11) |
 | `OD_requestTPDO()` has no effect | No extension on the entry, or it was set after the stack started | Set the extension before `app_canopen_init()` |
 | Values flicker or two related values do not fit together | Access from the main loop without the lock | Read and write them in one locked section (rule 5) |

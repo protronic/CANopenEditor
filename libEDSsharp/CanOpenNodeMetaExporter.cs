@@ -103,6 +103,8 @@ namespace libEDSsharp
             /// <summary>value -> language -> text</summary>
             public SortedDictionary<long, Dictionary<string, string>> Values = new SortedDictionary<long, Dictionary<string, string>>();
             public string Multiplier = "";
+            /// <summary>Level a user needs to see the entry / to change its value, with the level of the object applied</summary>
+            public byte AccessRead, AccessWrite;
             public bool HasContent { get { return Texts.Count > 0 || Values.Count > 0 || Multiplier != ""; } }
         }
 
@@ -136,6 +138,8 @@ namespace libEDSsharp
             public string Constant;
             /// <summary>language -> display label</summary>
             public Dictionary<string, string> Labels = new Dictionary<string, string>();
+            /// <summary>Lowest access level at which the menu shows an entry or a submenu that shows something</summary>
+            public byte Access;
         }
 
         private sealed class Pool
@@ -281,6 +285,15 @@ namespace libEDSsharp
                 menuOffsets[lang] = arr;
             }
 
+            // lowest level at which a menu shows something: an entry, or a submenu that shows something.
+            // Submenus have higher numbers than the menu above (breadth-first), so they are done first.
+            for (int i = menus.Count - 1; i >= 0; i--)
+            {
+                Menu menu = menus[i];
+                var levels = menu.Items.Select(item => entries[item.Id].AccessRead).Concat(menu.Children.Select(child => child.Access)).ToList();
+                menu.Access = levels.Count > 0 ? levels.Min() : (byte)0;
+            }
+
             // multipliers
             var multipliers = new List<KeyValuePair<Entry, decimal>>();
             foreach (Entry e in entries.Where(e => e.Multiplier != ""))
@@ -309,6 +322,7 @@ namespace libEDSsharp
                 Lists = lists,
                 ListOfEntry = listOfEntry,
                 Multipliers = multipliers,
+                Access = entries.Where(e => e.AccessRead != 0 || e.AccessWrite != 0).ToList(),
                 Menus = menus,
                 MenuOffsets = menuOffsets,
                 OffsetType = offsetType,
@@ -416,7 +430,7 @@ namespace libEDSsharp
                     if (objectOff)
                         notExported.Add(new MetaAddress(od.Index, 0));
                     else
-                        entries.Add(MakeEntry(new MetaAddress(od.Index, 0), od.parameter_name, od.prop, languages, fillFrom, true));
+                        entries.Add(MakeEntry(new MetaAddress(od.Index, 0), od.parameter_name, od.prop, languages, fillFrom, true, null));
                 }
                 else
                 {
@@ -424,13 +438,13 @@ namespace libEDSsharp
                     if (objectOff)
                         notExported.Add(new MetaAddress(od.Index, null));
                     else
-                        entries.Add(MakeEntry(new MetaAddress(od.Index, null), od.parameter_name, od.prop, languages, fillFrom, false));
+                        entries.Add(MakeEntry(new MetaAddress(od.Index, null), od.parameter_name, od.prop, languages, fillFrom, false, null));
                     foreach (var sub in od.subobjects)
                     {
                         if (objectOff || MetaTexts.IsExportOff(sub.Value.prop))
                             notExported.Add(new MetaAddress(od.Index, (byte)sub.Key));
                         else
-                            entries.Add(MakeEntry(new MetaAddress(od.Index, (byte)sub.Key), sub.Value.parameter_name, sub.Value.prop, languages, fillFrom, false));
+                            entries.Add(MakeEntry(new MetaAddress(od.Index, (byte)sub.Key), sub.Value.parameter_name, sub.Value.prop, languages, fillFrom, false, od.prop));
                     }
                 }
             }
@@ -438,7 +452,22 @@ namespace libEDSsharp
             return entries;
         }
 
-        private Entry MakeEntry(MetaAddress address, string name, CustomProperties prop, List<string> languages, string fillFrom, bool isVar)
+        /// <summary>
+        /// Access level of an entry: its own value, else the one of the ARRAY or RECORD it belongs to, else 0
+        /// </summary>
+        private byte AccessLevel(MetaAddress address, string own, string ofObject, string what)
+        {
+            if (!string.IsNullOrWhiteSpace(own))
+            {
+                if (MetaTexts.TryParseAccessLevel(own, out byte level))
+                    return level;
+                Warn($"{address}: invalid {what} level '{own}' ignored");
+            }
+            return MetaTexts.TryParseAccessLevel(ofObject, out byte inherited) ? inherited : (byte)0;
+        }
+
+        private Entry MakeEntry(MetaAddress address, string name, CustomProperties prop, List<string> languages, string fillFrom, bool isVar,
+            CustomProperties objectProp)
         {
             var entry = new Entry { Address = address, Name = name ?? "", IsVar = isVar };
             var texts = prop.CO_texts.AsEnumerable();
@@ -489,6 +518,9 @@ namespace libEDSsharp
             string multiplier = (prop.CO_multiplier ?? "").Trim();
             if (multiplier != "" && multiplier != "1")
                 entry.Multiplier = multiplier;
+            // an entry that cannot be seen cannot be changed either: the write level is at least the read level
+            entry.AccessRead = AccessLevel(address, prop.CO_accessRead, objectProp?.CO_accessRead, "read");
+            entry.AccessWrite = Math.Max(AccessLevel(address, prop.CO_accessWrite, objectProp?.CO_accessWrite, "write"), entry.AccessRead);
             return entry;
         }
 
@@ -784,6 +816,8 @@ namespace libEDSsharp
             public List<ValueList> Lists;
             public SortedDictionary<int, int> ListOfEntry;
             public List<KeyValuePair<Entry, decimal>> Multipliers;
+            /// <summary>Entries that need more than level 0 to be seen or changed, sorted by number</summary>
+            public List<Entry> Access;
             public List<Menu> Menus;
             /// <summary>language -> pool offset of the label per menu number</summary>
             public Dictionary<string, long[]> MenuOffsets;
@@ -921,6 +955,22 @@ namespace libEDSsharp
             sb.AppendLine("/** Decimal places of the displayed value, taken from the multiplier (\"0.1\": 1), 0 if none is set */");
             sb.AppendLine($"uint8_t {p}_decimals({p}_id_t id);");
             sb.AppendLine();
+            sb.AppendLine($"/** Number of access levels: 0 (everyone) to {P}_ACCESS_LEVELS - 1 */");
+            sb.AppendLine($"#define {P}_ACCESS_LEVELS {MetaTexts.AccessLevelCount}u");
+            sb.AppendLine();
+            sb.AppendLine("/**");
+            sb.AppendLine(" * Level a user needs to see the entry on the display.");
+            sb.AppendLine(" *");
+            sb.AppendLine($" * @return 0 (everyone) to {P}_ACCESS_LEVELS - 1; the highest level for {P}_ID_NONE and unknown numbers.");
+            sb.AppendLine(" */");
+            sb.AppendLine($"uint8_t {p}_access_read({p}_id_t id);");
+            sb.AppendLine();
+            sb.AppendLine("/**");
+            sb.AppendLine($" * Level a user needs to change the value on the display; never lower than {p}_access_read().");
+            sb.AppendLine(" * Whether the value can be written at all is decided by the object dictionary, not here.");
+            sb.AppendLine(" */");
+            sb.AppendLine($"uint8_t {p}_access_write({p}_id_t id);");
+            sb.AppendLine();
             sb.AppendLine("/** Selects the language of the texts */");
             sb.AppendLine($"void {p}_set_language({p}_lang_t lang);");
             sb.AppendLine();
@@ -1002,6 +1052,12 @@ namespace libEDSsharp
                 sb.AppendLine(" * @return Label, or NULL, if there is none.");
                 sb.AppendLine(" */");
                 sb.AppendLine($"const char *{p}_menu_label_lang({p}_menu_t menu, {p}_lang_t lang);");
+                sb.AppendLine();
+                sb.AppendLine("/**");
+                sb.AppendLine(" * Lowest access level at which a menu shows something: an entry the user may see, or a submenu that");
+                sb.AppendLine(" * shows something. 0 for a menu without entries and submenus; the highest level for an unknown menu.");
+                sb.AppendLine(" */");
+                sb.AppendLine($"uint8_t {p}_menu_access({p}_menu_t menu);");
                 sb.AppendLine();
             }
             sb.AppendLine("#ifdef __cplusplus");
@@ -1150,6 +1206,17 @@ namespace libEDSsharp
             }
             sb.AppendLine();
 
+            // access levels
+            sb.AppendLine("/* Access levels of the entries that need more than level 0: (write << 4) | read */");
+            sb.AppendLine($"#define {P}_ACC_COUNT {c.Access.Count}u");
+            if (c.Access.Count > 0)
+            {
+                sb.AppendLine($"static const {p}_id_t {p}_acc_id[{P}_ACC_COUNT] = {{ {string.Join(", ", c.Access.Select(e => e.Id))} }};");
+                sb.AppendLine($"static const uint8_t {p}_acc_level[{P}_ACC_COUNT] = {{ {string.Join(", ", c.Access.Select(e => $"0x{(e.AccessWrite << 4) | e.AccessRead:X2}u"))} }};");
+                flash += c.Access.Count * 3;
+            }
+            sb.AppendLine();
+
             // menus
             int menuItems = c.Menus.Sum(m => m.Items.Count);
             if (c.Menus.Count > 0)
@@ -1158,6 +1225,8 @@ namespace libEDSsharp
                 sb.AppendLine($"static const {p}_menu_t {p}_menu_up[{P}_MENU_COUNT] = {{ {string.Join(", ", c.Menus.Select(m => m.Parent == null ? P + "_MENU_NONE" : m.Parent.Number.ToString(CultureInfo.InvariantCulture)))} }};");
                 sb.AppendLine($"static const {p}_menu_t {p}_menu_first[{P}_MENU_COUNT] = {{ {string.Join(", ", c.Menus.Select(m => m.Children.Count > 0 ? m.Children[0].Number : 0))} }}; /* first submenu */");
                 sb.AppendLine($"static const uint16_t {p}_menu_subs[{P}_MENU_COUNT] = {{ {string.Join(", ", c.Menus.Select(m => m.Children.Count))} }}; /* number of submenus */");
+                sb.AppendLine($"static const uint8_t {p}_menu_acc[{P}_MENU_COUNT] = {{ {string.Join(", ", c.Menus.Select(m => m.Access))} }}; /* lowest access level that sees something */");
+                flash += c.Menus.Count;
                 var starts = new List<int> { 0 };
                 foreach (Menu m in c.Menus)
                     starts.Add(starts[starts.Count - 1] + m.Items.Count);
@@ -1319,6 +1388,26 @@ namespace libEDSsharp
                 sb.AppendLine($"uint8_t {p}_decimals({p}_id_t id) {{ (void)id; return 0; }}");
             }
             sb.AppendLine();
+            foreach (string what in new[] { "read", "write" })
+            {
+                sb.AppendLine($"uint8_t {p}_access_{what}({p}_id_t id) {{");
+                if (c.Access.Count > 0)
+                    sb.AppendLine("    int32_t pos;");
+                sb.AppendLine($"    if (id >= {P}_ENTRY_COUNT) return (uint8_t)({P}_ACCESS_LEVELS - 1u);");
+                if (c.Access.Count > 0)
+                {
+                    sb.AppendLine($"    pos = {p}_search_id({p}_acc_id, {P}_ACC_COUNT, id);");
+                    sb.AppendLine(what == "read"
+                        ? $"    return pos < 0 ? 0 : (uint8_t)({p}_acc_level[pos] & 0x0Fu);"
+                        : $"    return pos < 0 ? 0 : (uint8_t)({p}_acc_level[pos] >> 4);");
+                }
+                else
+                {
+                    sb.AppendLine("    return 0;");
+                }
+                sb.AppendLine("}");
+                sb.AppendLine();
+            }
             sb.AppendLine($"void {p}_set_language({p}_lang_t lang) {{");
             sb.AppendLine($"    if ((unsigned)lang < (unsigned){P}_LANG_COUNT) {p}_language = lang;");
             sb.AppendLine("}");
@@ -1374,6 +1463,10 @@ namespace libEDSsharp
                 sb.AppendLine($"    const char *s = {p}_menu_label_lang(menu, {p}_language);");
                 sb.AppendLine($"    if (s == NULL && {p}_language != {P}_LANG_FALLBACK) s = {p}_menu_label_lang(menu, {P}_LANG_FALLBACK);");
                 sb.AppendLine("    return s;");
+                sb.AppendLine("}");
+                sb.AppendLine();
+                sb.AppendLine($"uint8_t {p}_menu_access({p}_menu_t menu) {{");
+                sb.AppendLine($"    return menu < {P}_MENU_COUNT ? {p}_menu_acc[menu] : (uint8_t)({P}_ACCESS_LEVELS - 1u);");
                 sb.AppendLine("}");
             }
 

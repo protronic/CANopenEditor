@@ -173,6 +173,11 @@ message OdMetaTexts
     repeated string textExport = 3;
     // Multiplier from the raw value to the displayed value, e.g. "0.1". Empty: 1.
     string multiplier = 4;
+    // Level a user needs to see the entry on a display or web page: "0" (everyone), "1" or "2".
+    // Empty: not set (the level of the ARRAY or RECORD the entry belongs to, else 0).
+    string accessRead = 5;
+    // Level a user needs to change the value on a display or web page, as accessRead. Empty: not set.
+    string accessWrite = 6;
 }
 
 /* Project wide settings for the display texts. See docs/meta-texts.md. */

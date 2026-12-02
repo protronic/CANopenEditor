@@ -322,6 +322,108 @@ namespace Tests
             Assert.DoesNotContain("\"meta\"", json);
         }
 
+        /// <summary>
+        /// Model() with access levels: the mode is seen by everyone and changed from level 1; the inputs are for
+        /// level 1, except input 1, which everyone sees and level 2 changes
+        /// </summary>
+        internal static EDSsharp ModelWithAccessLevels()
+        {
+            EDSsharp eds = Model();
+            eds.ods[0x2200].prop.CO_accessWrite = "1";
+            eds.ods[0x2110].prop.CO_accessRead = "1";
+            eds.ods[0x2110].subobjects[1].prop.CO_accessRead = "0";
+            eds.ods[0x2110].subobjects[1].prop.CO_accessWrite = "2";
+            return eds;
+        }
+
+        private static void AssertAccessLevels(EDSsharp eds)
+        {
+            Assert.Equal("", eds.ods[0x2200].prop.CO_accessRead);
+            Assert.Equal("1", eds.ods[0x2200].prop.CO_accessWrite);
+            Assert.Equal("1", eds.ods[0x2110].prop.CO_accessRead);
+            Assert.Equal("", eds.ods[0x2110].prop.CO_accessWrite);
+            // an explicit 0 on a sub entry is kept: it overrides the level of the object
+            Assert.Equal("0", eds.ods[0x2110].subobjects[1].prop.CO_accessRead);
+            Assert.Equal("2", eds.ods[0x2110].subobjects[1].prop.CO_accessWrite);
+            Assert.Equal("", eds.ods[0x2110].subobjects[2].prop.CO_accessRead);
+            Assert.Equal("", eds.ods[0x2100].prop.CO_accessRead);
+            Assert.Equal("", eds.ods[0x2100].prop.CO_accessWrite);
+        }
+
+        [Fact]
+        public void Xdd_RoundTrip_KeepsAccessLevels()
+        {
+            string path = Path.Combine(folder, "access.xdd");
+            new CanOpenXDD_1_1().WriteXML(path, ModelWithAccessLevels(), false, false);
+
+            string xml = File.ReadAllText(path);
+            Assert.Equal(1, CountOf(xml, "name=\"CO_accessWrite\" value=\"1\""));
+            Assert.Equal(2, CountOf(xml, "CO_accessRead"));
+            Assert.Equal(2, CountOf(xml, "CO_accessWrite"));
+            // after the multiplier, read before write (the order the web editor writes as well)
+            Assert.Matches("CO_multiplier\" value=\"0.01\" />\\s*<[^>]*CO_accessRead\" value=\"0\" />\\s*<[^>]*CO_accessWrite\" value=\"2\"", xml);
+
+            EDSsharp loaded = XddLoader.Load(path);
+            AssertAccessLevels(loaded);
+            AssertTexts(loaded);
+        }
+
+        [Fact]
+        public void Json_RoundTrip_KeepsAccessLevels()
+        {
+            string path = Path.Combine(folder, "access.json");
+            new CanOpenXDD_1_1().WriteProtobuf(path, ModelWithAccessLevels(), true);
+
+            string json = File.ReadAllText(path);
+            Assert.Contains("\"accessWrite\": \"1\"", json);
+            Assert.Contains("\"accessRead\": \"0\"", json);
+
+            AssertAccessLevels(new CanOpenXDD_1_1().ReadProtobuf(path, true));
+        }
+
+        [Fact]
+        public void Mapping_RoundTrip_KeepsAccessLevels()
+        {
+            var proto = MappingEDS.MapToProtobuffer(ModelWithAccessLevels());
+            Assert.Equal("1", proto.Objects[0x2200.ToString()].Meta.AccessWrite);
+            Assert.Equal("2", proto.Objects[0x2110.ToString()].SubObjects["1"].Meta.AccessWrite);
+            AssertAccessLevels(MappingEDS.MapFromProtobuffer(proto));
+
+            // a level alone is enough for an entry to have display settings
+            var only = new EDSsharp();
+            only.ods.Clear();
+            var entry = new ODentry("Service value", 0x2300, DataType.UNSIGNED8, "0", EDSsharp.AccessType.rw, PDOMappingType.no);
+            entry.prop.CO_accessRead = "2";
+            only.ods.Add(0x2300, entry);
+            Assert.Equal("2", MappingEDS.MapToProtobuffer(only).Objects[0x2300.ToString()].Meta.AccessRead);
+        }
+
+        [Fact]
+        public void Clone_CopiesAccessLevels()
+        {
+            ODentry copy = ModelWithAccessLevels().ods[0x2110].Clone();
+            Assert.Equal("1", copy.prop.CO_accessRead);
+            Assert.Equal("2", copy.subobjects[1].prop.CO_accessWrite);
+        }
+
+        [Theory]
+        [InlineData("0", true, 0)]
+        [InlineData("2", true, 2)]
+        [InlineData(" 1 ", true, 1)]
+        [InlineData("3", false, 0)]
+        [InlineData("", false, 0)]
+        [InlineData(null, false, 0)]
+        [InlineData("-1", false, 0)]
+        [InlineData("1.0", false, 0)]
+        [InlineData("01", false, 0)]
+        [InlineData("+1", false, 0)]
+        [InlineData("service", false, 0)]
+        public void AccessLevel_Parses(string text, bool valid, int level)
+        {
+            Assert.Equal(valid, MetaTexts.TryParseAccessLevel(text, out byte parsed));
+            Assert.Equal(level, parsed);
+        }
+
         [Fact]
         public void Clone_CopiesTexts()
         {

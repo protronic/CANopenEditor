@@ -18,6 +18,7 @@ Files without display texts are read and written exactly as before.
 | Meta project | A project file (usually a copy of the object dictionary) that holds the texts for another object dictionary, called *user interface* in the editors. It is an XDD 1.1 file with the extension `.xui`, e.g. `device.xui` for `device.xdd`. Texts may also be stored directly in the object dictionary. |
 | Meta address | Optional reference from an object dictionary entry to the meta entry whose texts apply, so that several entries share one text (e.g. all RPDO communication parameters). |
 | Menu structure | Optional tree of menus for a display: a main menu with submenus, each with a label per language and a list of entries. Stored in the meta project, see "Menu structure". |
+| Access level | Optional level (0 to 2) a user needs to see an entry and to change its value on a display or web page, see "Access levels". |
 
 ## Text kinds
 
@@ -51,6 +52,8 @@ on its single parameter.
 | `CO_metaRef` | Meta address, e.g. `0x1400` or `0x1400:01` (hexadecimal) |
 | `CO_textExport` | Comma separated text kinds exported into firmware in addition, e.g. `tooltip`; `none`: the entry is not exported into firmware (see below) |
 | `CO_multiplier` | Multiplier from the raw value to the displayed value, e.g. `0.1` (invariant culture) |
+| `CO_accessRead` | Access level needed to see the entry: `0`, `1` or `2` (see "Access levels") |
+| `CO_accessWrite` | Access level needed to change the value: `0`, `1` or `2` |
 
 ```xml
 <parameter uniqueID="UID_OBJ_2100" access="read">
@@ -84,7 +87,8 @@ changed; C identifiers are derived from the name, so it is not translated.
 
 `OdObject` and `OdSubObject` have the additive, optional field `meta`
 (field 300, message `OdMetaTexts`: `texts` map with key `<kind>:<language>`,
-`metaRef`, `textExport`, `multiplier`); `CanOpenDevice` has `textInfo`
+`metaRef`, `textExport`, `multiplier`, `accessRead`, `accessWrite`; the last
+three are strings, empty if not set); `CanOpenDevice` has `textInfo`
 (field 300, message `CanOpen_TextInfo`). The texts of a VAR are on its
 `OdObject`. Both fields are written only where texts exist, so JSON files
 without texts are unchanged and readable by older programs. The existing JSON
@@ -146,6 +150,39 @@ Objects with `CO_disabled = true` in the meta project are not exported either.
 An object dictionary entry whose meta address leads to such an entry has no
 texts (`meta_find` returns `META_ID_NONE`); an explicit `CO_metaRef` to it is
 reported as a warning.
+
+## Access levels
+
+A display or web page usually shows some entries to everyone and others only
+to service staff, and lets fewer people change a value than see it.
+`CO_accessRead` and `CO_accessWrite` store, per entry, the level a user needs:
+
+| Level | Meaning |
+|---|---|
+| `0` | Everyone; the default |
+| `1` | Users of level 1 and 2 |
+| `2` | Users of level 2 only |
+
+- There are three levels. What they are called (operator, service,
+  manufacturer, …) and how a user gets a level (PIN, key switch, login) is up
+  to the firmware or web application.
+- A property that is missing or empty is not set. A sub entry of an ARRAY or
+  RECORD without its own value uses the value of its object, so a level is set
+  once for a whole array; an explicit `0` on a sub entry overrides the object.
+  Without any value the level is 0.
+- The write level is never lower than the read level: an entry a user cannot
+  see cannot be changed either. A lower or missing write level counts as the
+  read level.
+- An entry that uses the texts of another one (`CO_metaRef`) uses its levels
+  as well.
+- Values other than `0`, `1`, `2` are invalid; they are kept in the file,
+  reported, and count as not set.
+- The levels say what a user interface offers. They do not change the access
+  type of the object (`ro`, `rw`) and are not checked by the CANopen stack:
+  access by SDO from the network is not restricted by them.
+
+CANopenEditor_Web sets them in the tab *Localization* (*Read level*,
+*Write level*).
 
 ## Menu structure
 
@@ -218,6 +255,7 @@ The generated code is plain C99 without dependencies and all data is `const`
 | Object dictionary mapping | Sorted keys `index << 16 \| sub` (0x100: the object itself) and meta entries, binary search |
 | Value texts | Lists of sorted values with offsets per language; equal lists are stored once |
 | Multipliers | Sparse list with `float` multiplier and decimal places (from the written multiplier, `0.10` → 2) |
+| Access levels | Sparse list of the entries that need more than level 0, one byte each (`write << 4 \| read`), with the level of the object applied to its sub entries; per menu one byte with the lowest level that sees something in it |
 | Menus (only if the project has a menu structure) | `meta_menu_t` (uint16), numbered breadth-first, so the submenus of a menu are consecutive; per menu the menu above, the first submenu, the number of submenus and the range of its entries; entries as `{ index, subIndex, isObject, meta entry, data type }` (8 bytes); label offsets per language |
 
 ```c
@@ -230,6 +268,8 @@ uint16_t    meta_value_count(meta_id_t id);
 const char *meta_value_at(meta_id_t id, uint16_t n, int32_t *value);
 float       meta_multiplier(meta_id_t id);                 /* 1.0f if none */
 uint8_t     meta_decimals(meta_id_t id);
+uint8_t     meta_access_read(meta_id_t id);                /* level needed to see the entry: 0 .. META_ACCESS_LEVELS - 1 */
+uint8_t     meta_access_write(meta_id_t id);               /* level needed to change the value; never below the read level */
 void        meta_set_language(meta_lang_t lang);
 meta_lang_t meta_get_language(void);
 const char *meta_language_code(meta_lang_t lang);
@@ -256,7 +296,14 @@ uint16_t    meta_menu_item_count(meta_menu_t menu);
 const meta_menu_item_t *meta_menu_item(meta_menu_t menu, uint16_t n); /* entry n; NULL if out of range */
 const char *meta_menu_label(meta_menu_t menu);             /* selected language, fallback; NULL if none */
 const char *meta_menu_label_lang(meta_menu_t menu, meta_lang_t lang);
+uint8_t     meta_menu_access(meta_menu_t menu);             /* lowest level at which the menu shows something */
 ```
+
+`meta_access_read()` and `meta_access_write()` return the highest level for
+`META_ID_NONE` and unknown numbers, so an entry without texts is not offered
+by accident. `meta_menu_access()` is the lowest read level of the entries of a
+menu and of its submenus (0 for a menu without entries and submenus): a
+display hides a submenu the current user has nothing to see in.
 
 `dataType` is the CANopen data type of the entry from the object dictionary
 (`META_TYPE_BOOLEAN` 0x0001 … `META_TYPE_UNSIGNED64` 0x001B, the codes of

@@ -4,9 +4,9 @@ Beispiel für die Anzeigetexte aus [`docs/meta-texts.md`](../../docs/meta-texts.
 
 | Datei | Inhalt |
 |---|---|
-| `demo_io.xui` | Meta-Projekt (User Interface, XDD 1.1 mit der Endung `.xui`): Kopie der Objekte ab 0x2000 von `../eds/demo_io.eds` mit Bezeichnungen, Einheiten, Wertetexten, Multiplikatoren und einem Tooltip auf Deutsch und Englisch (Rückfallsprache Deutsch), dazu eine Menüstruktur: Hauptmenü mit „Messwerte", „Ausgänge" und „Einstellungen" (mit Untermenü „Gerät") |
-| `meta_lvgl.h`, `meta_lvgl.c` | Beispiel für LVGL 9: Labels und Auswahllisten, die dem Sprachwechsel folgen, Formatierung von Rohwerten (`215` → `21.5 %`) und ein `lv_menu`, das aus der Menüstruktur aufgebaut wird |
-| `AGENTS.md` | Anweisung für Coding-Agenten (und Entwickler) in der Firmware eines Geräts mit Display: Regeln und Rezepte für Texte und Menüs aus `meta.c` / `meta.h` mit LVGL 9, einschließlich Lesen und Schreiben der Menüwerte im Objektverzeichnis (CANopenNode). Zusammen mit `meta_lvgl.*` in die Firmware kopieren. Das Objektverzeichnis selbst behandelt [`../AGENTS.md`](../AGENTS.md), Web-Anwendungen [`../web/AGENTS.md`](../web/AGENTS.md) |
+| `demo_io.xui` | Meta-Projekt (User Interface, XDD 1.1 mit der Endung `.xui`): Kopie der Objekte ab 0x2000 von `../eds/demo_io.eds` mit Bezeichnungen, Einheiten, Wertetexten, Multiplikatoren und einem Tooltip auf Deutsch und Englisch (Rückfallsprache Deutsch), dazu eine Menüstruktur: Hauptmenü mit „Messwerte", „Ausgänge" und „Einstellungen" (mit Untermenü „Gerät"), und Zugriffsstufen: Ausgänge und Filterzeit ändern ab Stufe 1, Ausgangsmaske und Gerätename sehen ab Stufe 1 und ändern ab Stufe 2 |
+| `meta_lvgl.h`, `meta_lvgl.c` | Beispiel für LVGL 9: Labels und Auswahllisten, die dem Sprachwechsel folgen, Formatierung von Rohwerten (`215` → `21.5 %`), die Zugriffsstufe des angemeldeten Benutzers und ein `lv_menu`, das aus der Menüstruktur für diese Stufe aufgebaut wird |
+| `AGENTS.md` | Anweisung für Coding-Agenten (und Entwickler) in der Firmware eines Geräts mit Display: Regeln und Rezepte für Texte, Zugriffsstufen und Menüs aus `meta.c` / `meta.h` mit LVGL 9, einschließlich Lesen und Schreiben der Menüwerte im Objektverzeichnis (CANopenNode). Zusammen mit `meta_lvgl.*` in die Firmware kopieren. Das Objektverzeichnis selbst behandelt [`../AGENTS.md`](../AGENTS.md), Web-Anwendungen [`../web/AGENTS.md`](../web/AGENTS.md) |
 
 `../generate.sh` erzeugt daraus `generated/demo_io_meta/meta.c` und `meta.h`
 (Texte und Menüs), das JSON mit allen Texten und der Menüstruktur für die

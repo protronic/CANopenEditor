@@ -3,7 +3,8 @@
 Instructions for coding agents (and people) who write a web application that
 shows or edits values of a CANopen device. All texts that belong to object
 dictionary entries (labels, units, value texts such as Off / On, help texts),
-the scaling of displayed values and the menus come from JSON files that
+the scaling of displayed values, the access levels (who may see and who may
+change an entry) and the menus come from JSON files that
 EDSSharp generates from the same sources as the firmware. A web page and the
 display of the device therefore show the same texts. This file says how to use
 the JSON and what not to do.
@@ -22,7 +23,7 @@ web project, or append it to the `AGENTS.md` in its root. Adapt the paths in
 |---|---|---|
 | `<device>.xdd` | Object dictionary, edited in the CANopen Editor | only in the editor |
 | `<device>.xui` | User interface file: the texts and the menu structure, edited in the tabs *Localization* and *Menu Structure* of the editor | only in the editor |
-| `meta.json` | Generated from the `.xui` by EDSSharp: all texts in all languages, the text settings and the menu structure | **never** |
+| `meta.json` | Generated from the `.xui` by EDSSharp: all texts in all languages, the access levels, the text settings and the menu structure | **never** |
 | `OD.json` | Generated from the object dictionary by EDSSharp: all objects with data types, access rights, limits and UI addresses | **never** |
 | `meta.ts` | Module that reads both files and answers like `meta.c` in firmware; no dependencies | only together with its tests |
 | `meta.test.ts` | Tests of `meta.ts` | yes |
@@ -41,7 +42,9 @@ Both JSON files have the same format (CANopenNode protobuf as JSON, message
         "texts": { "label:de": "Temperatur", "label:en": "Temperature", "unit:de": "°C", "value.1:de": "Ein" },
         "metaRef": "",
         "textExport": [ "tooltip" ],
-        "multiplier": "0.1"
+        "multiplier": "0.1",
+        "accessRead": "",
+        "accessWrite": "1"
       }
     }
   },
@@ -129,6 +132,28 @@ of this; application code does not read the JSON directly (rule 2).
 12. **Do not hide `meta.warnings`.** Log them when the files are loaded.
     They are findings in the files (unknown UI address, menu entry that is
     not in the object dictionary) and are fixed in the editor.
+13. **Who sees and changes what comes from the access levels.** Each entry
+    has a read level and a write level from 0 (everyone) to
+    `Meta.ACCESS_LEVELS - 1`, set in the editor (*Read level*, *Write level*).
+    A user with level n may do what the levels up to n allow.
+    - Show an entry only if the level of the user is at least
+      `accessRead(entry)`, offer a change only if it is at least
+      `accessWrite(entry)` and `item.writable`; hide a menu the user has
+      nothing to see in (`menuAccess(menu)`). The recipes below do this.
+    - No list of protected addresses and no level per entry in application
+      code. Another level for an entry is a change of the `.xui`.
+    - The level of the user comes from the sign-in of the application, never
+      from something the page can set itself (a URL parameter, local storage,
+      a hidden field). How users get a level and what the levels are called is
+      a decision of the product; if it is not specified, ask.
+    - **Hiding in the browser is not protection.** Everything a page receives
+      can be read, and every request can be sent without the page. The service
+      that talks to the device has to check the same levels before it returns
+      or writes a value; it can load the same files with `meta.ts`. A page
+      that reads or writes the device directly (Web Serial, Web Bluetooth)
+      cannot enforce anything: say so instead of pretending.
+    - A missing entry needs the highest level, so an address without texts is
+      not offered by accident.
 
 ## API
 
@@ -147,6 +172,8 @@ of this; application code does not read the JSON directly (rule 2).
 | `formatValue(item, value)` | The same by data type: integers as `format()`, a REAL as displayed value with the decimal places of the multiplier, a string as it is, `undefined` as "" |
 | `toRaw(entry, displayed)` | Raw value for a displayed value: 21.5 gives 215 with the multiplier 0.1 |
 | `item(index, subIndex = 0)` | `MetaMenuItem` for any address: `entry`, `dataType`, `writable`, `lowLimit`, `highLimit`; `subIndex` `null` for an ARRAY / RECORD itself |
+| `accessRead(entry)`, `accessWrite(entry)` | Level a user needs to see the entry / to change its value: 0 … `Meta.ACCESS_LEVELS - 1`, with the level of an ARRAY / RECORD applied to its sub entries. The write level is never lower than the read level. The highest level for `undefined` |
+| `menuAccess(menu)` | Lowest level at which the menu shows something (an entry, or a submenu that shows something); 0 for an empty menu |
 | `mainMenu`, `menus`, `menu(id)` | The main menu, all menus, a menu by identifier (`MetaMenu`: `id`, `name`, `parent`, `children`, `items`); `undefined` / empty without menu structure |
 | `menuLabel(menu)` | Label of a menu like `text()`, or `undefined` |
 | `warnings` | Findings while reading the files |
@@ -167,7 +194,8 @@ The functions below were run with Node.js against the files of the demo node
 objects for the view; how these are rendered (Angular, another framework,
 plain DOM) is up to the application. Where the values come from (a gateway, a
 web socket, a REST interface) is up to the application as well: `read` stands
-for it.
+for it. `level` is the access level of the signed-in user, 0 if nobody is
+signed in (rule 13).
 
 Loading the files:
 
@@ -206,6 +234,7 @@ export interface ValueRow {
     help: string | undefined;
     /** True: an ARRAY or RECORD as a whole, shown as heading */
     heading: boolean;
+    /** True if the value can be written and the user has the write level: offer an edit control */
     writable: boolean;
     /** Options of a selection list; empty if the entry has no value texts */
     choices: MetaValue[];
@@ -213,22 +242,25 @@ export interface ValueRow {
 
 export type Value = number | string | boolean | undefined;
 
-export function valueRow(meta: Meta, item: MetaMenuItem, value: Value): ValueRow {
+export function valueRow(meta: Meta, item: MetaMenuItem, value: Value, level: number): ValueRow {
     return {
         address: item.address,
         label: meta.text(item.entry, 'label') ?? item.address,
         value: item.isObject ? '' : meta.formatValue(item, value),
         help: meta.text(item.entry, 'description') ?? meta.text(item.entry, 'tooltip'),
         heading: item.isObject,
-        writable: item.writable,
+        writable: item.writable && level >= meta.accessWrite(item.entry),
         choices: meta.values(item.entry),
     };
 }
 
-/** A row for an address the page knows, e.g. valueRowAt(meta, 0x2100, 0, 215). Undefined if the device does not have it. */
-export function valueRowAt(meta: Meta, index: number, subIndex: number, value: Value): ValueRow | undefined {
+/**
+ * A row for an address the page knows, e.g. valueRowAt(meta, 0x2100, 0, 215, level). Undefined if the device
+ * does not have the address or the user may not see it.
+ */
+export function valueRowAt(meta: Meta, index: number, subIndex: number, value: Value, level: number): ValueRow | undefined {
     const item = meta.item(index, subIndex);
-    return item ? valueRow(meta, item, value) : undefined;
+    return item && level >= meta.accessRead(item.entry) ? valueRow(meta, item, value, level) : undefined;
 }
 ```
 
@@ -249,8 +281,12 @@ export interface MenuPage {
 
 const menuTitle = (meta: Meta, menu: MetaMenu): string => meta.menuLabel(menu) ?? menu.name;
 
-/** Builds the page of a menu. `read` returns the current value of an entry, or undefined if it is not known yet. */
-export function menuPage(meta: Meta, menu: MetaMenu, read: (item: MetaMenuItem) => Value): MenuPage {
+/**
+ * Builds the page of a menu for a user of the given level: without the entries the user may not see and
+ * without the submenus that would be empty for this user. `read` returns the current value of an entry, or
+ * undefined if it is not known yet; it is only called for entries the user may see.
+ */
+export function menuPage(meta: Meta, menu: MetaMenu, level: number, read: (item: MetaMenuItem) => Value): MenuPage {
     const path: { id: string; label: string }[] = [];
     for (let m: MetaMenu | undefined = menu; m; m = m.parent) {
         path.unshift({ id: m.id, label: menuTitle(meta, m) });
@@ -260,15 +296,23 @@ export function menuPage(meta: Meta, menu: MetaMenu, read: (item: MetaMenuItem) 
         title: menuTitle(meta, menu),
         backId: menu.parent?.id,
         path,
-        submenus: menu.children.map((child) => ({ id: child.id, label: menuTitle(meta, child) })),
-        rows: menu.items.map((item) => valueRow(meta, item, item.isObject ? undefined : read(item))),
+        submenus: menu.children
+            .filter((child) => level >= meta.menuAccess(child))
+            .map((child) => ({ id: child.id, label: menuTitle(meta, child) })),
+        rows: menu.items
+            .filter((item) => level >= meta.accessRead(item.entry))
+            .map((item) => valueRow(meta, item, item.isObject ? undefined : read(item), level)),
     };
 }
 
-/** The page for a menu identifier from a route; the main menu for an unknown one. Undefined without menu structure. */
-export function menuPageById(meta: Meta, id: string | undefined, read: (item: MetaMenuItem) => Value): MenuPage | undefined {
-    const menu = (id === undefined ? undefined : meta.menu(id)) ?? meta.mainMenu;
-    return menu ? menuPage(meta, menu, read) : undefined;
+/**
+ * The page for a menu identifier from a route. The main menu for an unknown identifier and for a menu the
+ * user has nothing to see in (a link somebody else sent, or the level dropped). Undefined without menu structure.
+ */
+export function menuPageById(meta: Meta, id: string | undefined, level: number, read: (item: MetaMenuItem) => Value): MenuPage | undefined {
+    const wanted = id === undefined ? undefined : meta.menu(id);
+    const menu = wanted && level >= meta.menuAccess(wanted) ? wanted : meta.mainMenu;
+    return menu ? menuPage(meta, menu, level, read) : undefined;
 }
 ```
 
@@ -285,16 +329,21 @@ const RANGES: Record<string, [number, number]> = {
     UNSIGNED32: [0, 4294967295],
 };
 
-export type Parsed = { ok: true; value: number | string } | { ok: false; reason: 'read-only' | 'not-a-number' | 'out-of-range' };
+export type Parsed =
+    | { ok: true; value: number | string }
+    | { ok: false; reason: 'read-only' | 'not-allowed' | 'not-a-number' | 'out-of-range' };
 
 /**
  * Checks an input for an entry and returns the value to write: the raw integer, the number of a REAL, or the
  * string. A string is what the user typed, as displayed ("21,5" or "21.5"); a number is the `value` of a
  * chosen option of a selection list, which is a raw value already.
  */
-export function parseInput(meta: Meta, item: MetaMenuItem, input: string | number): Parsed {
+export function parseInput(meta: Meta, item: MetaMenuItem, input: string | number, level: number): Parsed {
     if (!item.writable || item.isObject) {
         return { ok: false, reason: 'read-only' };
+    }
+    if (level < meta.accessWrite(item.entry)) {
+        return { ok: false, reason: 'not-allowed' }; // checked again here: the level may have changed since the page was built
     }
     if (item.dataType === 'VISIBLE_STRING') {
         return { ok: true, value: String(input) };
@@ -359,7 +408,8 @@ EDSSharp --infile <device>.xdd --outfile <folder>/OD.json --type "CanOpenNodePro
 
 - `EDSSharp` is `EDSSharp.exe` on Windows or `dotnet EDSSharp.dll`, from the
   releases of protronic/CANopenEditor (`protronic-v4.2.3.14` or newer for the
-  menu structure). The object dictionary may also be an `.eds` file.
+  menu structure, `protronic-v4.2.3.15` or newer for the access levels). The
+  object dictionary may also be an `.eds` file.
 - A firmware project that already runs `--export-project` for `OD.c` and
   `meta.c` gets the same two files (`OD.json`, `meta.json`) from those calls;
   copy them from there instead of generating them twice.
@@ -376,6 +426,9 @@ EDSSharp --infile <device>.xdd --outfile <folder>/OD.json --type "CanOpenNodePro
 - No access to `objects`, `subObjects` or `textInfo` of the JSON outside
   `meta.ts`.
 - Meta texts are inserted as text, not as HTML.
+- No access level per entry and no list of protected entries in application
+  code; what the page hides or disables for a level, the service behind it
+  refuses as well.
 - `meta.json` and `OD.json` are unchanged, or regenerated by the commands
   above.
 - The tests of the module pass (`node --test meta.test.ts` with Node.js 22.18
@@ -394,4 +447,7 @@ EDSSharp --infile <device>.xdd --outfile <folder>/OD.json --type "CanOpenNodePro
 | `mainMenu` is `undefined` | The `.xui` has no menu structure | Create it in the tab *Menu Structure* and regenerate |
 | An entry is missing in a menu | Its address is not in the object dictionary (see `warnings`) | Fix the menu in the editor, or regenerate `OD.json` from the current object dictionary |
 | The page shows more entries than the display | The display leaves out entries without texts and entries switched off for firmware | Filter with `item.entry?.inFirmware` (rule 9) |
+| An entry or a whole menu is missing for a user | Its read level is above the level of the user (`accessRead`, `menuAccess`) | Intended; the levels are set in the editor (tab *Localization*, *Read level*) |
+| A value cannot be changed although the object is `rw` | Its write level is above the level of the user | Intended; *Write level* in the editor |
+| A user can read or write a hidden value with a hand-made request | Only the page checks the levels | Check them in the service that talks to the device (rule 13) |
 | Markup like `<b>` appears on the page | A text contains such characters and is shown as text | That is correct (rule 6); change the text in the editor if it is not wanted |

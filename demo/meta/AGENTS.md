@@ -3,8 +3,9 @@
 Instructions for coding agents (and people) who write firmware user interface
 code with LVGL 9. All texts that belong to object dictionary entries (labels,
 units, value texts such as Off / On, help texts), the scaling of displayed
-values and the menus of the display (which menus there are and which entries
-each one shows) come from generated files. This file says how to use them and
+values, the access levels (who may see and who may change an entry) and the
+menus of the display (which menus there are and which entries each one shows)
+come from generated files. This file says how to use them and
 what not to do.
 
 This file is for devices that show something: a display, or a "master" with
@@ -24,7 +25,7 @@ to the `AGENTS.md` in the root of the firmware repository. Adapt the paths in
 | File | Origin | Edit? |
 |---|---|---|
 | `<device>.xdd` | Object dictionary, edited in the CANopen Editor | only in the editor |
-| `<device>.xui` | User interface file: the texts and the menu structure, edited in the tabs *Localization* and *Menu Structure* of the editor | only in the editor |
+| `<device>.xui` | User interface file: the texts, the access levels and the menu structure, edited in the tabs *Localization* and *Menu Structure* of the editor | only in the editor |
 | `meta.c`, `meta.h` | Generated from the `.xui` by EDSSharp: all texts and menus as constant tables | **never** |
 | `meta_glyphs.txt` | Generated: every character used in the exported texts, for the font converter | never |
 | `meta.json` | Generated: all texts including descriptions and the menu structure, for web pages; not used in firmware | never |
@@ -114,6 +115,33 @@ to the `AGENTS.md` in the root of the firmware repository. Adapt the paths in
       that must also build without one checks `#ifdef META_MENU_COUNT`.
     - An entry whose texts are not in firmware (rule 9) is left out of its
       menu at export, with a warning.
+11. **Who sees and changes what comes from the access levels.** Each entry
+    has a read level and a write level from 0 (everyone) to
+    `META_ACCESS_LEVELS - 1`, set in the editor (*Read level*, *Write level*)
+    and exported. A user with level n may do what the levels up to n allow.
+    - No list of protected addresses, no `if (index == 0x2103)` and no level
+      as a number per entry in firmware code. Another level for an entry is a
+      change of the `.xui` and a regeneration.
+    - Show an entry only if `meta_lvgl_can_read(id)`. Offer a control that
+      changes the value only if `meta_lvgl_can_write(id)` **and** the object
+      dictionary allows writing (see `ui_item_editable()` in "Access levels").
+      Check again when the value is stored: the level may have dropped since
+      the control was opened.
+    - `meta_lvgl_menu_create()` leaves out what the current user may not see.
+      Menus built from own widgets do the same with `meta_lvgl_can_read()` and
+      `meta_menu_access()`.
+    - The level of the current user is set only with
+      `meta_lvgl_set_access_level()`. It is 0 after start and has to go back
+      to 0 when the user logs out or is inactive for the time the product
+      specifies. After every change build the menus again and update the
+      screens that depend on it.
+    - How a user gets a level (PIN, key switch, an object written by the
+      master) and what the levels are called is a decision of the product. If
+      it is not specified, ask; do not invent a PIN and do not put one into
+      the code as a literal.
+    - The levels restrict the user interface of this device. They do not
+      protect the object dictionary: access by SDO from the network is not
+      affected by them (see `../AGENTS.md`, rule 12).
 
 ## API
 
@@ -127,6 +155,7 @@ to the `AGENTS.md` in the root of the firmware repository. Adapt the paths in
 | `meta_value_text(id, value)` | Text of a value, e.g. 1 gives "On", or `NULL` |
 | `meta_value_count(id)`, `meta_value_at(id, n, &value)` | Values that have a text, sorted by value; for lists |
 | `meta_multiplier(id)`, `meta_decimals(id)` | Displayed value = raw value × multiplier; decimal places of the multiplier (`0.1` gives 1). 1.0f and 0 if none is set |
+| `meta_access_read(id)`, `meta_access_write(id)` | Level a user needs to see the entry / to change its value: 0 … `META_ACCESS_LEVELS - 1`. The write level is never lower than the read level. The highest level for `META_ID_NONE` |
 | `meta_set_language(lang)`, `meta_get_language()` | `META_LANG_DE`, `META_LANG_EN`, … ; `META_LANG_COUNT`, `META_LANG_FALLBACK` |
 | `meta_language_code(lang)` | "de", "en", … or `NULL` |
 | `meta_lvgl_label(label, id, kind)` | Label that shows a text and follows the language |
@@ -134,14 +163,17 @@ to the `AGENTS.md` in the root of the firmware repository. Adapt the paths in
 | `meta_lvgl_dropdown_value(dd, id, &value)` | Value of the selected option |
 | `meta_lvgl_format(id, raw, buf, size)` | Raw value as text: the value text if there is one, else number with multiplier, decimal places and unit ("21.5 °C") |
 | `meta_lvgl_set_language(lang)` | Selects the language and updates all bound widgets |
+| `meta_lvgl_set_access_level(level)`, `meta_lvgl_get_access_level()` | Access level of the current user; 0 after start. Existing widgets are not changed |
+| `meta_lvgl_can_read(id)`, `meta_lvgl_can_write(id)` | True if the current user may see the entry / change its value |
 | `META_MENU_MAIN`, `META_MENU_1`, `META_MENU_1_2` | The main menu, "Menu 1", "Menu 1.2" of the editor (`meta_menu_t`); `META_MENU_COUNT`, `META_MENU_NONE` |
 | `meta_menu_child_count(menu)`, `meta_menu_child(menu, n)` | Submenus of a menu in display order; `META_MENU_NONE` if `n` is out of range |
 | `meta_menu_item_count(menu)`, `meta_menu_item(menu, n)` | Entries of a menu in display order as `const meta_menu_item_t *` (`index`, `subIndex`, `isObject`, `id`, `dataType`); `NULL` if `n` is out of range. The pointer stays valid |
 | `META_TYPE_BOOLEAN`, `META_TYPE_INTEGER16`, `META_TYPE_REAL32`, `META_TYPE_VISIBLE_STRING`, … | Values of `dataType`: the CANopen data type of the entry (0x0001 BOOLEAN … 0x001B UNSIGNED64), as in the object dictionary |
 | `meta_menu_parent(menu)` | Menu above, `META_MENU_NONE` for the main menu |
+| `meta_menu_access(menu)` | Lowest access level at which the menu shows something (an entry, or a submenu that shows something); 0 for an empty menu |
 | `meta_menu_label(menu)`, `meta_menu_label_lang(menu, lang)` | Label of a menu like `meta_text()` / `meta_text_lang()`, or `NULL` |
 | `meta_lvgl_menu_label(label, menu)` | Label that shows the label of a menu and follows the language |
-| `meta_lvgl_menu_create(parent, root, item_cb, user_data)` | An `lv_menu` with a page per menu, a row per submenu and per entry; `item_cb` adds the value widget to each entry row |
+| `meta_lvgl_menu_create(parent, root, item_cb, user_data)` | An `lv_menu` with a page per menu, a row per submenu and per entry; `item_cb` adds the value widget to each entry row. Built for the access level set at that moment |
 
 `meta_lvgl_format()` works without floating point `printf`, but calculates in
 `float`: raw values beyond about ±16 million lose digits.
@@ -480,7 +512,11 @@ void ui_menu_fill(lv_obj_t *cont, meta_menu_t menu, lv_event_cb_t open_cb)
     uint16_t i;
     for (i = 0; i < meta_menu_child_count(menu); i++) {
         meta_menu_t child = meta_menu_child(menu, i);
-        lv_obj_t *button = lv_button_create(cont);
+        lv_obj_t *button;
+        if (meta_menu_access(child) > meta_lvgl_get_access_level()) {
+            continue; /* nothing in it the current user may see */
+        }
+        button = lv_button_create(cont);
         meta_lvgl_menu_label(lv_label_create(button), child);
         lv_obj_add_event_cb(button, open_cb, LV_EVENT_CLICKED, (void *)(uintptr_t)child);
     }
@@ -488,6 +524,9 @@ void ui_menu_fill(lv_obj_t *cont, meta_menu_t menu, lv_event_cb_t open_cb)
         const meta_menu_item_t *item = meta_menu_item(menu, i);
         lv_obj_t *value;
         char text[32];
+        if (!meta_lvgl_can_read(item->id)) {
+            continue;
+        }
         ui_value_row(cont, item->id, &value);
         if (!item->isObject) {
             lv_label_set_text(value, ui_od_text(item, text, sizeof text));
@@ -502,6 +541,61 @@ meta_menu_t ui_menu_title(lv_obj_t *title_label, meta_menu_t menu)
     return meta_menu_parent(menu);
 }
 ```
+
+## Access levels
+
+The helper knows the level of the current user and builds the menus for it.
+The firmware decides how the user gets a level, tells the helper, and asks it
+before it offers or stores a change:
+
+```c
+/* True if the current user may change the value of a menu entry: the write level allows it and the
+   object dictionary allows writing. Show an edit control only for such entries. */
+bool ui_item_editable(const meta_menu_item_t *item)
+{
+    return !item->isObject && meta_lvgl_can_write(item->id) && ui_od_writable(item);
+}
+
+/* Stores a value the user entered. Checks the level again: it may have dropped (logout, timeout)
+   since the control was opened. */
+bool ui_item_write(const meta_menu_item_t *item, int32_t raw)
+{
+    return ui_item_editable(item) && ui_od_write(item, raw);
+}
+
+/* Sets the level of the current user (0: nobody logged in) and builds the menus again for it.
+   `menu` points to the variable that holds the lv_menu from ui_menu_create(); it is replaced and
+   opens at the main menu. */
+void ui_access_level_set(uint8_t level, lv_obj_t **menu)
+{
+    meta_lvgl_set_access_level(level);
+    if ((menu != NULL) && (*menu != NULL)) {
+        lv_obj_t *parent = lv_obj_get_parent(*menu);
+        lv_obj_delete(*menu);
+        *menu = ui_menu_create(parent);
+    }
+}
+
+/* A fixed screen for a known entry: hides the row if the current user may not see the entry.
+   Call it when the screen is created and after every change of the level. */
+void ui_row_apply_access(lv_obj_t *row, meta_id_t id)
+{
+    if (meta_lvgl_can_read(id)) {
+        lv_obj_remove_flag(row, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(row, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+```
+
+- A page that is open while the level drops still shows its values until it
+  is rebuilt, so call `ui_access_level_set()` at once on logout or timeout,
+  not at the next navigation.
+- `meta_lvgl_menu_create()` hides a submenu when nothing in it is visible for
+  the current user (`meta_menu_access()`), so an empty "Service" page is never
+  offered.
+- The write level is at least the read level (the export sees to that), so
+  `meta_lvgl_can_write()` alone is enough for "may change".
 
 ## Language
 
@@ -593,8 +687,8 @@ EDSSharp --export-project --infile <device>.xui --odfile <device>.xdd \
 ```
 
 - `EDSSharp` is `EDSSharp.exe` on Windows or `dotnet EDSSharp.dll`, release
-  `protronic-v4.2.3.15` or newer (older ones do not write the menus with
-  `dataType`).
+  `protronic-v4.2.3.15` or newer (older ones do not write `dataType` and the
+  access levels).
 - Regenerate `OD.c` / `OD.h` in the same script (see `../AGENTS.md`), so the
   texts and the object dictionary never get out of step.
 - Keep `--odfile`: it supplies the object dictionary addresses and their UI
@@ -609,7 +703,7 @@ EDSSharp --export-project --infile <device>.xui --odfile <device>.xdd \
   address, UI address of an entry that is not exported, menu entry that is
   left out, submenu without label) are findings in the `.xui`. Report them; do
   not hide them.
-- The summary line (`20 meta entries, … 5 menus, approx. 1077 bytes of
+- The summary line (`20 meta entries, … 5 menus, approx. 1134 bytes of
   constant data`) gives the number of entries and menus and the size of the
   tables in flash.
 
@@ -621,6 +715,10 @@ path. Nothing else is needed.
 - No new string literal with a label, unit, value text or help text of an
   object dictionary entry, and no hard-coded scale factor.
 - No menu tree, menu title or list of the entries of a menu in firmware code.
+- No access level, list of protected entries or PIN as a literal in firmware
+  code; every control that changes a value is offered and stored only through
+  a check like `ui_item_editable()`, and the menus are rebuilt after a change
+  of the level.
 - `meta.c`, `meta.h`, `meta_glyphs.txt`, `meta.json` unchanged, or regenerated
   by the command above together with the fonts.
 - Every label that shows a meta text has a long mode that was set before
@@ -644,5 +742,8 @@ path. Nothing else is needed.
 | An entry is missing in a menu on the display | It was left out at export (the export printed a `WARNING`): not exported into firmware, without texts, or not in the object dictionary | Switch on *Export to firmware (meta.c)* or give it texts in the editor, then regenerate |
 | A submenu row or page title is empty | The submenu has no label | Enter the labels in the tab *Menu Structure* |
 | Value shows without decimals or unit | No multiplier or unit for the entry | Set them in the editor (tab *Localization*, *Unit* and *Multiplier*) |
-| `dataType` or `META_TYPE_…` is undefined | `meta.h` was generated by an older EDSSharp | Regenerate with the release named in "Regenerating" |
+| `dataType`, `META_TYPE_…`, `meta_access_…` or `meta_menu_access` is undefined | `meta.h` was generated by an older EDSSharp | Regenerate with the release named in "Regenerating" |
+| An entry or a whole submenu is missing on the display, without a `WARNING` at export | Its read level is above the level of the current user | Intended; the levels are set in the editor (tab *Localization*, *Read level*) |
+| A value cannot be changed although the object is `rw` | Its write level is above the level of the current user | Intended; *Write level* in the editor |
+| The menus still show protected entries after logout | The level was set, but the menus were not built again | Use `ui_access_level_set()`, or delete and create the menu after `meta_lvgl_set_access_level()` |
 | A menu entry shows no value | `ui_od_read()` returned false: the entry is not in the object dictionary any more, or `OD.c` and `meta.c` were generated from different files | Regenerate both from the same object dictionary |

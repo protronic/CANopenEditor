@@ -134,7 +134,9 @@ namespace libEDSsharp
                 .ForMember(dest => dest.CO_texts, opt => opt.Ignore()) // texts are set below
                 .ForMember(dest => dest.CO_metaRef, opt => opt.Ignore())
                 .ForMember(dest => dest.CO_textExport, opt => opt.Ignore())
-                .ForMember(dest => dest.CO_multiplier, opt => opt.Ignore());
+                .ForMember(dest => dest.CO_multiplier, opt => opt.Ignore())
+                .ForMember(dest => dest.CO_accessRead, opt => opt.Ignore())
+                .ForMember(dest => dest.CO_accessWrite, opt => opt.Ignore());
                 cfg.CreateMap<OdObject.Types.ObjectType, ObjectType>().ConvertUsing<ODTypeResolver>();
                 cfg.CreateMap<OdObject, ODentry>()
                 .ForMember(dest => dest.Index, opt => opt.Ignore())

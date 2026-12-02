@@ -199,6 +199,12 @@ namespace libEDSsharp
         public const string TextExportProperty = "CO_textExport";
         /// <summary>Property with the multiplier from the raw value to the displayed value</summary>
         public const string MultiplierProperty = "CO_multiplier";
+        /// <summary>Property with the level a user needs to see the entry on a display or web page</summary>
+        public const string AccessReadProperty = "CO_accessRead";
+        /// <summary>Property with the level a user needs to change the value on a display or web page</summary>
+        public const string AccessWriteProperty = "CO_accessWrite";
+        /// <summary>Number of access levels: 0 (everyone) up to AccessLevelCount - 1</summary>
+        public const int AccessLevelCount = 3;
 
         /// <summary>Entry of CO_textExport: the entry is not shown on the display, none of its texts are exported
         /// into firmware; on an ARRAY or RECORD object this includes its sub entries</summary>
@@ -325,15 +331,34 @@ namespace libEDSsharp
         }
 
         /// <summary>
+        /// Parses an access level as stored in CO_accessRead / CO_accessWrite
+        /// </summary>
+        /// <param name="text">stored value, e.g. "1"</param>
+        /// <param name="level">the level, 0 if the text is empty or invalid</param>
+        /// <returns>true, if the text is a level from 0 to AccessLevelCount - 1; false, if it is empty or invalid</returns>
+        public static bool TryParseAccessLevel(string text, out byte level)
+        {
+            level = 0;
+            // exactly one digit, as the web editor accepts it: "01" or "+1" are not levels
+            string digit = (text ?? "").Trim();
+            if (digit.Length != 1 || digit[0] < '0' || digit[0] >= '0' + AccessLevelCount)
+                return false;
+            level = (byte)(digit[0] - '0');
+            return true;
+        }
+
+        /// <summary>
         /// Custom properties for the texts of one object or sub entry
         /// </summary>
         /// <param name="texts">texts, key "kind:language"</param>
         /// <param name="metaRef">address of the meta entry, may be empty</param>
         /// <param name="textExport">text kinds exported into firmware although not exported by default</param>
         /// <param name="multiplier">multiplier from the raw value to the displayed value, may be empty</param>
+        /// <param name="accessRead">level needed to see the entry, may be empty</param>
+        /// <param name="accessWrite">level needed to change the value, may be empty</param>
         /// <returns>the properties, empty if nothing is set</returns>
         public static property[] ToProperties(IEnumerable<KeyValuePair<string, string>> texts, string metaRef,
-            IEnumerable<string> textExport, string multiplier)
+            IEnumerable<string> textExport, string multiplier, string accessRead = "", string accessWrite = "")
         {
             var props = new List<property>();
             if (texts != null)
@@ -351,6 +376,10 @@ namespace libEDSsharp
                 props.Add(new property { name = TextExportProperty, value = export });
             if (!string.IsNullOrEmpty(multiplier))
                 props.Add(new property { name = MultiplierProperty, value = multiplier });
+            if (!string.IsNullOrEmpty(accessRead))
+                props.Add(new property { name = AccessReadProperty, value = accessRead });
+            if (!string.IsNullOrEmpty(accessWrite))
+                props.Add(new property { name = AccessWriteProperty, value = accessWrite });
             return props.ToArray();
         }
 
@@ -363,7 +392,7 @@ namespace libEDSsharp
         {
             if (meta == null)
                 return new property[0];
-            return ToProperties(meta.Texts, meta.MetaRef, meta.TextExport, meta.Multiplier);
+            return ToProperties(meta.Texts, meta.MetaRef, meta.TextExport, meta.Multiplier, meta.AccessRead, meta.AccessWrite);
         }
 
         /// <summary>
@@ -385,6 +414,10 @@ namespace libEDSsharp
                 merged.TextExport.Add(kind);
             if (first.Multiplier != "")
                 merged.Multiplier = first.Multiplier;
+            if (first.AccessRead != "")
+                merged.AccessRead = first.AccessRead;
+            if (first.AccessWrite != "")
+                merged.AccessWrite = first.AccessWrite;
             return merged;
         }
 
@@ -396,9 +429,16 @@ namespace libEDSsharp
         public static OdMetaTexts ToProtobuf(CustomProperties prop)
         {
             if (prop == null || (prop.CO_texts.Count == 0 && string.IsNullOrEmpty(prop.CO_metaRef)
-                && prop.CO_textExport.Count == 0 && string.IsNullOrEmpty(prop.CO_multiplier)))
+                && prop.CO_textExport.Count == 0 && string.IsNullOrEmpty(prop.CO_multiplier)
+                && string.IsNullOrEmpty(prop.CO_accessRead) && string.IsNullOrEmpty(prop.CO_accessWrite)))
                 return null;
-            var meta = new OdMetaTexts { MetaRef = prop.CO_metaRef ?? "", Multiplier = prop.CO_multiplier ?? "" };
+            var meta = new OdMetaTexts
+            {
+                MetaRef = prop.CO_metaRef ?? "",
+                Multiplier = prop.CO_multiplier ?? "",
+                AccessRead = prop.CO_accessRead ?? "",
+                AccessWrite = prop.CO_accessWrite ?? ""
+            };
             foreach (var t in prop.CO_texts)
                 meta.Texts[t.Key] = t.Value;
             meta.TextExport.AddRange(prop.CO_textExport);
@@ -419,6 +459,8 @@ namespace libEDSsharp
             prop.CO_metaRef = meta.MetaRef ?? "";
             prop.CO_textExport = new List<string>(meta.TextExport);
             prop.CO_multiplier = meta.Multiplier ?? "";
+            prop.CO_accessRead = meta.AccessRead ?? "";
+            prop.CO_accessWrite = meta.AccessWrite ?? "";
         }
 
         /// <summary>

@@ -226,6 +226,29 @@ void meta_lvgl_set_language(meta_lang_t lang)
     }
 }
 
+/* Access level of the current user: 0 after start, so nothing protected is shown before a user identified */
+static uint8_t meta_lvgl_level;
+
+void meta_lvgl_set_access_level(uint8_t level)
+{
+    meta_lvgl_level = (level < META_ACCESS_LEVELS) ? level : (uint8_t)(META_ACCESS_LEVELS - 1u);
+}
+
+uint8_t meta_lvgl_get_access_level(void)
+{
+    return meta_lvgl_level;
+}
+
+bool meta_lvgl_can_read(meta_id_t id)
+{
+    return meta_lvgl_level >= meta_access_read(id);
+}
+
+bool meta_lvgl_can_write(meta_id_t id)
+{
+    return meta_lvgl_level >= meta_access_write(id);
+}
+
 #ifdef META_MENU_COUNT
 
 void meta_lvgl_menu_label(lv_obj_t *label, meta_menu_t menu)
@@ -290,8 +313,13 @@ static lv_obj_t *menu_page_create(lv_obj_t *lvmenu, meta_menu_t menu, meta_lvgl_
 
     for (i = 0; i < meta_menu_child_count(menu); i++) {
         meta_menu_t child = meta_menu_child(menu, i);
-        lv_obj_t *row = lv_menu_cont_create(page);
-        lv_obj_t *label = lv_label_create(row);
+        lv_obj_t *row;
+        lv_obj_t *label;
+        if (meta_menu_access(child) > meta_lvgl_level) {
+            continue; /* nothing in it the current user may see */
+        }
+        row = lv_menu_cont_create(page);
+        label = lv_label_create(row);
         lv_obj_set_flex_grow(label, 1);
         meta_lvgl_menu_label(label, child);
         lv_label_set_text_static(lv_label_create(row), LV_SYMBOL_RIGHT);
@@ -299,8 +327,13 @@ static lv_obj_t *menu_page_create(lv_obj_t *lvmenu, meta_menu_t menu, meta_lvgl_
     }
     for (i = 0; i < meta_menu_item_count(menu); i++) {
         const meta_menu_item_t *item = meta_menu_item(menu, i);
-        lv_obj_t *row = lv_menu_cont_create(page);
-        lv_obj_t *label = lv_label_create(row);
+        lv_obj_t *row;
+        lv_obj_t *label;
+        if (!meta_lvgl_can_read(item->id)) {
+            continue;
+        }
+        row = lv_menu_cont_create(page);
+        label = lv_label_create(row);
         lv_obj_set_flex_grow(label, 1);
         meta_lvgl_label(label, item->id, META_TEXT_LABEL);
         if (item_cb != NULL) {

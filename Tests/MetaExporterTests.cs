@@ -298,6 +298,134 @@ namespace Tests
             Assert.DoesNotContain("Messwerte", c);
         }
 
+        /// <summary>
+        /// MetaProjectWithMenus() with access levels: on VARs, on the array 0x2110 as default for its sub entries,
+        /// and on a sub entry with a write level below its read level
+        /// </summary>
+        private static EDSsharp MetaProjectWithAccessLevels()
+        {
+            EDSsharp meta = MetaProjectWithMenus();
+            meta.ods[0x2200].prop.CO_accessWrite = "1";
+            meta.ods[0x2100].prop.CO_accessRead = "2";
+            meta.ods[0x2110].prop.CO_accessRead = "1";
+            meta.ods[0x2110].prop.CO_accessWrite = "2";
+            meta.ods[0x2110].subobjects[2].prop.CO_accessRead = "2";
+            meta.ods[0x2110].subobjects[2].prop.CO_accessWrite = "0";
+            return meta;
+        }
+
+        [Fact]
+        public void Export_WithoutAccessLevels_HasNoTable()
+        {
+            var exporter = new CanOpenNodeMetaExporter { SourceOd = SourceOd() };
+            exporter.Export(Path.Combine(folder, "meta.c"), MetaProjectWithMenus());
+            string c = File.ReadAllText(Path.Combine(folder, "meta.c"));
+            Assert.Contains("#define META_ACC_COUNT 0u", c);
+            Assert.DoesNotContain("meta_acc_level", c);
+            Assert.Contains("static const uint8_t meta_menu_acc[META_MENU_COUNT] = { 0, 0, 0, 0 };", c);
+            // the functions exist all the same, so firmware code does not depend on whether levels are used
+            Assert.Contains("uint8_t meta_access_read(meta_id_t id);", File.ReadAllText(Path.Combine(folder, "meta.h")));
+        }
+
+        [Fact]
+        public void Export_WritesAccessLevels()
+        {
+            var exporter = new CanOpenNodeMetaExporter { SourceOd = SourceOd() };
+            exporter.Export(Path.Combine(folder, "meta.c"), MetaProjectWithAccessLevels());
+            Assert.Empty(exporter.Messages);
+
+            string h = File.ReadAllText(Path.Combine(folder, "meta.h"));
+            Assert.Contains("#define META_ACCESS_LEVELS 3u", h);
+            Assert.Contains("uint8_t meta_access_write(meta_id_t id);", h);
+            Assert.Contains("uint8_t meta_menu_access(meta_menu_t menu);", h);
+
+            // entries by number: 0x2100, 0x2110, 0x2110:01, 0x2110:02, 0x2200; 0x2201 has no level.
+            // (write << 4) | read: sub entries take the levels of the array, and the write level is never
+            // below the read level (0x2100 and 0x2110:02)
+            string c = File.ReadAllText(Path.Combine(folder, "meta.c"));
+            Assert.Contains("#define META_ACC_COUNT 5u", c);
+            Assert.Contains("static const meta_id_t meta_acc_id[META_ACC_COUNT] = { 0, 1, 2, 3, 4 };", c);
+            Assert.Contains("static const uint8_t meta_acc_level[META_ACC_COUNT] = { 0x22u, 0x21u, 0x21u, 0x22u, 0x10u };", c);
+            // main menu: an entry for everyone; Menu 1 and Menu 1.1: nothing below level 1; Menu 2 is empty
+            Assert.Contains("static const uint8_t meta_menu_acc[META_MENU_COUNT] = { 0, 1, 0, 1 };", c);
+        }
+
+        [Fact]
+        public void Export_AccessLevels_ReportsInvalidValues()
+        {
+            EDSsharp meta = MetaProject();
+            meta.ods[0x2100].prop.CO_accessRead = "5";
+            meta.ods[0x2110].prop.CO_accessWrite = "1";
+            meta.ods[0x2110].subobjects[1].prop.CO_accessWrite = "admin";
+
+            var exporter = new CanOpenNodeMetaExporter { SourceOd = SourceOd() };
+            exporter.Export(Path.Combine(folder, "meta.c"), meta);
+            Assert.Contains(exporter.Messages, m => m.Contains("0x2100:00: invalid read level '5' ignored"));
+            Assert.Contains(exporter.Messages, m => m.Contains("0x2110:01: invalid write level 'admin' ignored"));
+            Assert.Equal(2, exporter.Messages.Count);
+
+            // an invalid level counts as not set: 0x2100 has none, 0x2110:01 takes the one of the array
+            string c = File.ReadAllText(Path.Combine(folder, "meta.c"));
+            Assert.Contains("static const meta_id_t meta_acc_id[META_ACC_COUNT] = { 1, 2, 3 };", c);
+            Assert.Contains("static const uint8_t meta_acc_level[META_ACC_COUNT] = { 0x10u, 0x10u, 0x10u };", c);
+        }
+
+        [Fact]
+        public void GeneratedCode_ReturnsAccessLevels()
+        {
+            string gcc = FindCompiler();
+            if (gcc == null)
+                return; // no C compiler on this machine, e.g. Windows without MinGW
+
+            var exporter = new CanOpenNodeMetaExporter { SourceOd = SourceOd() };
+            exporter.Export(Path.Combine(folder, "meta.c"), MetaProjectWithAccessLevels());
+
+            File.WriteAllText(Path.Combine(folder, "main.c"), @"
+#include <stdio.h>
+#include ""meta.h""
+static void entry(const char *name, meta_id_t id) {
+    printf(""%s: read %u write %u\n"", name, (unsigned)meta_access_read(id), (unsigned)meta_access_write(id));
+}
+int main(void) {
+    meta_menu_t m;
+    entry(""2100"", meta_find(0x2100, 0));
+    entry(""2101 (texts of 2100)"", meta_find(0x2101, 0));
+    entry(""2110"", meta_find_object(0x2110));
+    entry(""2110:01"", meta_find(0x2110, 1));
+    entry(""2110:02"", meta_find(0x2110, 2));
+    entry(""2200"", meta_find(0x2200, 0));
+    entry(""2201 (no level)"", META_H2201);
+    entry(""2201 (not in the object dictionary)"", meta_find(0x2201, 0));
+    entry(""none"", META_ID_NONE);
+    entry(""unknown"", META_ENTRY_COUNT);
+    for (m = 0; m < META_MENU_COUNT; m++) printf(""menu %u: %u\n"", (unsigned)m, (unsigned)meta_menu_access(m));
+    printf(""menu none: %u, levels %u\n"", (unsigned)meta_menu_access(META_MENU_NONE), (unsigned)META_ACCESS_LEVELS);
+    return 0;
+}
+");
+            string exe = Path.Combine(folder, RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "access-test.exe" : "access-test");
+            Run(gcc, $"-std=c99 -Wall -Wextra -Werror -pedantic -o \"{exe}\" \"{Path.Combine(folder, "main.c")}\" \"{Path.Combine(folder, "meta.c")}\"");
+            Run(gcc, $"-x c++ -std=c++17 -Wall -Wextra -Werror -c -o \"{Path.Combine(folder, "meta-cpp.o")}\" \"{Path.Combine(folder, "meta.c")}\"");
+
+            string expected = @"2100: read 2 write 2
+2101 (texts of 2100): read 2 write 2
+2110: read 1 write 2
+2110:01: read 1 write 2
+2110:02: read 2 write 2
+2200: read 0 write 1
+2201 (no level): read 0 write 0
+2201 (not in the object dictionary): read 2 write 2
+none: read 2 write 2
+unknown: read 2 write 2
+menu 0: 0
+menu 1: 1
+menu 2: 0
+menu 3: 1
+menu none: 2, levels 3
+";
+            Assert.Equal(expected.Replace("\r\n", "\n"), Run(exe, "").Replace("\r\n", "\n"));
+        }
+
         [Fact]
         public void GeneratedCode_WalksTheMenus()
         {
