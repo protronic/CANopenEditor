@@ -216,6 +216,10 @@ namespace Tests
             Assert.Contains("#define META_MENU_2 2u /* Menu 2: Betrieb */", h);
             Assert.Contains("#define META_MENU_1_1 3u /* Menu 1.1: Eing", h);
             Assert.Contains("const meta_menu_item_t *meta_menu_item(meta_menu_t menu, uint16_t n);", h);
+            Assert.Contains("#define META_TYPE_INTEGER16 0x0003u", h);
+            Assert.Contains("uint16_t dataType;", h);
+            // an entry carries the data type of its value in the object dictionary: 0x2100 is INTEGER16
+            Assert.Contains("{ 0x2100u, 0, 0, 0, 0x0003u }", File.ReadAllText(Path.Combine(folder, "meta.c")));
 
             // the characters of the menu labels are in the glyph file ("B" only occurs in "Betrieb")
             Assert.Contains("B", File.ReadAllText(Path.Combine(folder, "glyphs.txt")));
@@ -314,8 +318,8 @@ static void walk(meta_menu_t menu, int depth) {
     for (i = 0; i < meta_menu_item_count(menu); i++) {
         const meta_menu_item_t *item = meta_menu_item(menu, i);
         meta_id_t found = item->isObject ? meta_find_object(item->index) : meta_find(item->index, item->subIndex);
-        printf(""%*s- %04X:%02X%s %s%s\n"", depth * 2 + 2, """", (unsigned)item->index, (unsigned)item->subIndex, item->isObject ? "" (object)"" : """",
-            s(meta_text(item->id, META_TEXT_LABEL)), found == item->id ? """" : "" MISMATCH"");
+        printf(""%*s- %04X:%02X%s type %u %s%s\n"", depth * 2 + 2, """", (unsigned)item->index, (unsigned)item->subIndex, item->isObject ? "" (object)"" : """",
+            (unsigned)item->dataType, s(meta_text(item->id, META_TEXT_LABEL)), found == item->id ? """" : "" MISMATCH"");
     }
     for (i = 0; i < meta_menu_child_count(menu); i++)
         walk(meta_menu_child(menu, i), depth + 1);
@@ -341,25 +345,25 @@ int main(void) {
 
             string expected = @"[de]
 (null) (above: -1)
-  - 2200:00 Betriebsart
+  - 2200:00 type 5 Betriebsart
   Messwerte (above: 0)
-    - 2100:00 Kesseltemp.
-    - 2101:00 Kesseltemp.
-    - 2110:01 Eingang 1
+    - 2100:00 type 3 Kesseltemp.
+    - 2101:00 type 3 Kesseltemp.
+    - 2110:01 type 3 Eingang 1
     Eingänge (above: 1)
-      - 2110:00 (object) Analogeingänge
-      - 2120:02 Eingang 2
+      - 2110:00 (object) type 0 Analogeingänge
+      - 2120:02 type 3 Eingang 2
   Betrieb (above: 0)
 [en]
 (null) (above: -1)
-  - 2200:00 Betriebsart
+  - 2200:00 type 5 Betriebsart
   Measurements (above: 0)
-    - 2100:00 Boiler temp.
-    - 2101:00 Boiler temp.
-    - 2110:01 Eingang 1
+    - 2100:00 type 3 Boiler temp.
+    - 2101:00 type 3 Boiler temp.
+    - 2110:01 type 3 Eingang 1
     Eingänge (above: 1)
-      - 2110:00 (object) Analogeingänge
-      - 2120:02 Input 2
+      - 2110:00 (object) type 0 Analogeingänge
+      - 2120:02 type 3 Input 2
   Operation (above: 0)
 limits: 65535 65535 0 0 NULL (null) (null)
 ";

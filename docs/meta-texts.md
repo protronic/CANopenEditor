@@ -89,7 +89,10 @@ changed; C identifiers are derived from the name, so it is not translated.
 `OdObject`. Both fields are written only where texts exist, so JSON files
 without texts are unchanged and readable by older programs. The existing JSON
 export ("CanOpenNode Protobuf (json)") contains all texts, for example for web
-pages:
+pages. [`demo/web/meta.ts`](../demo/web/meta.ts) reads it and answers like
+`meta.c` (texts with fallback language, UI addresses, value texts, scaling,
+menus); [`demo/web/AGENTS.md`](../demo/web/AGENTS.md) holds the rules and
+recipes for web applications. An object with texts in the JSON export:
 
 ```json
 "2100": {
@@ -215,7 +218,7 @@ The generated code is plain C99 without dependencies and all data is `const`
 | Object dictionary mapping | Sorted keys `index << 16 \| sub` (0x100: the object itself) and meta entries, binary search |
 | Value texts | Lists of sorted values with offsets per language; equal lists are stored once |
 | Multipliers | Sparse list with `float` multiplier and decimal places (from the written multiplier, `0.10` → 2) |
-| Menus (only if the project has a menu structure) | `meta_menu_t` (uint16), numbered breadth-first, so the submenus of a menu are consecutive; per menu the menu above, the first submenu, the number of submenus and the range of its entries; entries as `{ index, subIndex, isObject, meta entry }` (6 bytes); label offsets per language |
+| Menus (only if the project has a menu structure) | `meta_menu_t` (uint16), numbered breadth-first, so the submenus of a menu are consecutive; per menu the menu above, the first submenu, the number of submenus and the range of its entries; entries as `{ index, subIndex, isObject, meta entry, data type }` (8 bytes); label offsets per language |
 
 ```c
 meta_id_t   meta_find(uint16_t index, uint8_t subIndex);   /* VAR or sub entry */
@@ -243,6 +246,7 @@ typedef struct {
     uint8_t subIndex;  /* sub-index; 0 for a VAR and for an ARRAY or RECORD itself */
     uint8_t isObject;  /* 1: the ARRAY or RECORD itself, 0: a VAR or a sub entry */
     meta_id_t id;      /* meta entry, as meta_find() / meta_find_object() return it */
+    uint16_t dataType; /* data type of the value, e.g. META_TYPE_INTEGER16; 0 for an ARRAY or RECORD itself */
 } meta_menu_item_t;
 
 meta_menu_t meta_menu_parent(meta_menu_t menu);            /* META_MENU_NONE for the main menu */
@@ -253,6 +257,12 @@ const meta_menu_item_t *meta_menu_item(meta_menu_t menu, uint16_t n); /* entry n
 const char *meta_menu_label(meta_menu_t menu);             /* selected language, fallback; NULL if none */
 const char *meta_menu_label_lang(meta_menu_t menu, meta_lang_t lang);
 ```
+
+`dataType` is the CANopen data type of the entry from the object dictionary
+(`META_TYPE_BOOLEAN` 0x0001 … `META_TYPE_UNSIGNED64` 0x001B, the codes of
+CiA 301). CANopenNode knows the size of an entry at run time but not its type,
+so a display needs it to read and show the value of any menu entry with one
+function instead of code per address; `demo/meta/AGENTS.md` has that function.
 
 The prefix `meta` is the name of the output file or `--odname`.
 
@@ -275,4 +285,6 @@ that takes care of this: labels and drop-down lists that follow language
 changes, formatting of raw values with multiplier, decimal places, unit and
 value texts, and an `lv_menu` built from the menu structure. [`demo/meta/AGENTS.md`](../demo/meta/AGENTS.md) holds the
 rules and recipes for firmware code that uses the texts, written for coding
-agents; copy both into the firmware.
+agents; copy both into the firmware. The object dictionary itself in STM32
+firmware with CANopenNode (a node needs only that, a display or master both)
+is covered by [`demo/AGENTS.md`](../demo/AGENTS.md).

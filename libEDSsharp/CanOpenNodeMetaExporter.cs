@@ -37,6 +37,15 @@ namespace libEDSsharp
         /// <summary>Text kinds which always get a constant in the generated enum, in this order</summary>
         public static readonly string[] StandardKinds = { MetaTexts.KindLabel, MetaTexts.KindUnit, MetaTexts.KindTooltip };
 
+        /// <summary>Data types that get a constant in the generated header, for the values of menu entries</summary>
+        private static readonly DataType[] MenuDataTypes =
+        {
+            DataType.BOOLEAN, DataType.INTEGER8, DataType.INTEGER16, DataType.INTEGER32,
+            DataType.UNSIGNED8, DataType.UNSIGNED16, DataType.UNSIGNED32, DataType.REAL32,
+            DataType.VISIBLE_STRING, DataType.OCTET_STRING, DataType.UNICODE_STRING, DataType.DOMAIN,
+            DataType.REAL64, DataType.INTEGER64, DataType.UNSIGNED64
+        };
+
         /// <summary>Default maximum lengths in characters, used for warnings only</summary>
         public static readonly IReadOnlyDictionary<string, uint> DefaultMaxLength = new Dictionary<string, uint>
         {
@@ -111,6 +120,8 @@ namespace libEDSsharp
         {
             public MetaAddress Address;
             public int Id;
+            /// <summary>Data type of the value (CiA 301 code), 0 for an ARRAY or RECORD itself</summary>
+            public ushort DataType;
         }
 
         private sealed class Menu
@@ -637,7 +648,7 @@ namespace libEDSsharp
                     uint key = ((uint)address.Index << 16) | (address.SubIndex.HasValue ? address.SubIndex.Value : 0x100u);
                     if (mapping.TryGetValue(key, out int id))
                     {
-                        menu.Items.Add(new MenuItem { Address = address, Id = id });
+                        menu.Items.Add(new MenuItem { Address = address, Id = id, DataType = DataTypeOf(source, address) });
                         continue;
                     }
                     string reason;
@@ -655,6 +666,22 @@ namespace libEDSsharp
                 }
             }
             return result;
+        }
+
+        /// <summary>
+        /// Data type (CiA 301 code) of the value at an address of the object dictionary: firmware cannot ask
+        /// CANopenNode for it, but needs it to read and show the value of a menu entry
+        /// </summary>
+        /// <returns>the code, 0 for an ARRAY or RECORD itself or an unknown type</returns>
+        private static ushort DataTypeOf(EDSsharp od, MetaAddress address)
+        {
+            if (!address.SubIndex.HasValue || !od.ods.TryGetValue(address.Index, out ODentry entry))
+                return 0;
+            DataType type = entry.datatype;
+            if (entry.objecttype != ObjectType.VAR && entry.subobjects.TryGetValue(address.SubIndex.Value, out ODentry sub)
+                && sub.datatype != DataType.UNKNOWN)
+                type = sub.datatype; // an ARRAY may give the type at the object only
+            return type == DataType.UNKNOWN ? (ushort)0 : (ushort)type;
         }
 
         private static int Characters(string text)
@@ -921,12 +948,17 @@ namespace libEDSsharp
                     sb.AppendLine($"#define {m.Constant} {m.Number}u /* {Comment(m.Source.Label + (string.IsNullOrEmpty(label) ? "" : ": " + label))} */");
                 }
                 sb.AppendLine();
+                sb.AppendLine("/** Data types of the values of menu entries (codes of CiA 301) */");
+                foreach (DataType type in MenuDataTypes)
+                    sb.AppendLine($"#define {P}_TYPE_{type} 0x{(int)type:X4}u");
+                sb.AppendLine();
                 sb.AppendLine("/** Entry of a menu: an entry of the object dictionary and the meta entry with its texts */");
                 sb.AppendLine("typedef struct {");
                 sb.AppendLine("    uint16_t index;    /**< Object index */");
                 sb.AppendLine("    uint8_t subIndex;  /**< Sub-index; 0 for a VAR and for an ARRAY or RECORD itself */");
                 sb.AppendLine("    uint8_t isObject;  /**< 1: the ARRAY or RECORD itself, 0: a VAR or a sub entry */");
                 sb.AppendLine($"    {p}_id_t id;      /**< Meta entry, as {p}_find() or {p}_find_object() return it */");
+                sb.AppendLine($"    uint16_t dataType; /**< Data type of the value, e.g. {P}_TYPE_INTEGER16; 0 for an ARRAY or RECORD itself */");
                 sb.AppendLine($"}} {p}_menu_item_t;");
                 sb.AppendLine();
                 sb.AppendLine($"/** Menu above a menu, or {P}_MENU_NONE for the main menu */");
@@ -1138,10 +1170,10 @@ namespace libEDSsharp
                     foreach (Menu m in c.Menus)
                     {
                         foreach (MenuItem item in m.Items)
-                            sb.AppendLine($"    {{ 0x{item.Address.Index:X4}u, {(item.Address.SubIndex.HasValue ? item.Address.SubIndex.Value : 0)}, {(item.Address.SubIndex.HasValue ? 0 : 1)}, {item.Id} }}, /* {Comment(m.Source.Label)}: {item.Address} */");
+                            sb.AppendLine($"    {{ 0x{item.Address.Index:X4}u, {(item.Address.SubIndex.HasValue ? item.Address.SubIndex.Value : 0)}, {(item.Address.SubIndex.HasValue ? 0 : 1)}, {item.Id}, 0x{item.DataType:X4}u }}, /* {Comment(m.Source.Label)}: {item.Address} */");
                     }
                     sb.AppendLine("};");
-                    flash += menuItems * 6; // index 2, sub-index 1, isObject 1, meta entry 2
+                    flash += menuItems * 8; // index 2, sub-index 1, isObject 1, meta entry 2, data type 2
                 }
                 // a language without any menu label needs no table (the fallback applies)
                 string MenuTable(string lang) { return c.MenuOffsets[lang].Any(o => o != 0) ? $"{p}_menu_{CIdentifier(lang)}" : "NULL"; }
