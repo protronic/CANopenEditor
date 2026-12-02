@@ -21,9 +21,9 @@ static void meta_lvgl_init(void)
     }
 }
 
-static void label_update(lv_obj_t *label, meta_id_t id, meta_text_t text)
+/* Shows a constant text (or nothing for NULL) in a label */
+static void label_set(lv_obj_t *label, const char *s)
 {
-    const char *s = meta_text(id, text);
     if (s == NULL) {
         s = "";
     }
@@ -38,16 +38,33 @@ static void label_update(lv_obj_t *label, meta_id_t id, meta_text_t text)
 static void label_cb(lv_event_t *e)
 {
     void *bind = lv_event_get_user_data(e);
-    label_update(lv_event_get_target_obj(e), BIND_ID(bind), BIND_TEXT(bind));
+    label_set(lv_event_get_target_obj(e), meta_text(BIND_ID(bind), BIND_TEXT(bind)));
+}
+
+#ifdef META_MENU_COUNT
+static void menu_label_cb(lv_event_t *e)
+{
+    label_set(lv_event_get_target_obj(e), meta_menu_label((meta_menu_t)(uintptr_t)lv_event_get_user_data(e)));
+}
+#endif
+
+/* A label shows one text: removes what it was bound to before */
+static void label_unbind(lv_obj_t *label)
+{
+    while (lv_obj_remove_event_cb(label, label_cb)) {
+    }
+#ifdef META_MENU_COUNT
+    while (lv_obj_remove_event_cb(label, menu_label_cb)) {
+    }
+#endif
 }
 
 void meta_lvgl_label(lv_obj_t *label, meta_id_t id, meta_text_t text)
 {
     meta_lvgl_init();
-    while (lv_obj_remove_event_cb(label, label_cb)) {
-    }
+    label_unbind(label);
     lv_obj_add_event_cb(label, label_cb, (lv_event_code_t)meta_lvgl_event, BIND(id, text));
-    label_update(label, id, text);
+    label_set(label, meta_text(id, text));
 }
 
 /* Options "Off\nOn" of the value texts; returns the number of options */
@@ -208,3 +225,101 @@ void meta_lvgl_set_language(meta_lang_t lang)
         lv_obj_tree_walk(NULL, walk_cb, NULL); /* NULL: all screens of all displays */
     }
 }
+
+#ifdef META_MENU_COUNT
+
+void meta_lvgl_menu_label(lv_obj_t *label, meta_menu_t menu)
+{
+    meta_lvgl_init();
+    label_unbind(label);
+    lv_obj_add_event_cb(label, menu_label_cb, (lv_event_code_t)meta_lvgl_event, (void *)(uintptr_t)menu);
+    label_set(label, meta_menu_label(menu));
+}
+
+/* The lv_menu a page belongs to (pages are kept in containers inside the menu) */
+static lv_obj_t *page_menu(lv_obj_t *page)
+{
+    lv_obj_t *obj = lv_obj_get_parent(page);
+    while (obj != NULL && !lv_obj_check_type(obj, &lv_menu_class)) {
+        obj = lv_obj_get_parent(obj);
+    }
+    return obj;
+}
+
+/*
+ * Title of a page in the language selected now. lv_menu copies the title into its header only when it
+ * opens a page, so the header of the page that is open is updated here: its title is the label in the header.
+ */
+static void page_title_update(lv_obj_t *page, meta_menu_t menu)
+{
+    const char *title = meta_menu_label(menu);
+    lv_obj_t *lvmenu = page_menu(page);
+
+    lv_menu_set_page_title_static(page, title); /* constant text in flash; NULL: no title */
+    if (lvmenu != NULL && lv_menu_get_cur_main_page(lvmenu) == page) {
+        lv_obj_t *header = lv_menu_get_main_header(lvmenu);
+        uint32_t i;
+        for (i = 0; i < lv_obj_get_child_count(header); i++) {
+            lv_obj_t *child = lv_obj_get_child(header, (int32_t)i);
+            if (lv_obj_check_type(child, &lv_label_class)) {
+                if (title != NULL) {
+                    lv_label_set_text(child, title);
+                    lv_obj_remove_flag(child, LV_OBJ_FLAG_HIDDEN);
+                } else {
+                    lv_obj_add_flag(child, LV_OBJ_FLAG_HIDDEN);
+                }
+                break;
+            }
+        }
+    }
+}
+
+static void page_cb(lv_event_t *e)
+{
+    page_title_update(lv_event_get_target_obj(e), (meta_menu_t)(uintptr_t)lv_event_get_user_data(e));
+}
+
+/* Page of a menu with the pages of its submenus */
+static lv_obj_t *menu_page_create(lv_obj_t *lvmenu, meta_menu_t menu, meta_lvgl_menu_item_cb_t item_cb, void *user_data)
+{
+    lv_obj_t *page = lv_menu_page_create(lvmenu, NULL);
+    uint16_t i;
+
+    lv_obj_add_event_cb(page, page_cb, (lv_event_code_t)meta_lvgl_event, (void *)(uintptr_t)menu);
+    page_title_update(page, menu);
+
+    for (i = 0; i < meta_menu_child_count(menu); i++) {
+        meta_menu_t child = meta_menu_child(menu, i);
+        lv_obj_t *row = lv_menu_cont_create(page);
+        lv_obj_t *label = lv_label_create(row);
+        lv_obj_set_flex_grow(label, 1);
+        meta_lvgl_menu_label(label, child);
+        lv_label_set_text_static(lv_label_create(row), LV_SYMBOL_RIGHT);
+        lv_menu_set_load_page_event(lvmenu, row, menu_page_create(lvmenu, child, item_cb, user_data));
+    }
+    for (i = 0; i < meta_menu_item_count(menu); i++) {
+        const meta_menu_item_t *item = meta_menu_item(menu, i);
+        lv_obj_t *row = lv_menu_cont_create(page);
+        lv_obj_t *label = lv_label_create(row);
+        lv_obj_set_flex_grow(label, 1);
+        meta_lvgl_label(label, item->id, META_TEXT_LABEL);
+        if (item_cb != NULL) {
+            item_cb(row, item, user_data);
+        }
+    }
+    return page;
+}
+
+lv_obj_t *meta_lvgl_menu_create(lv_obj_t *parent, meta_menu_t root, meta_lvgl_menu_item_cb_t item_cb, void *user_data)
+{
+    lv_obj_t *lvmenu = lv_menu_create(parent);
+    lv_obj_t *page;
+
+    meta_lvgl_init();
+    lv_obj_set_size(lvmenu, LV_PCT(100), LV_PCT(100));
+    page = menu_page_create(lvmenu, root, item_cb, user_data);
+    lv_menu_set_page(lvmenu, page);
+    return lvmenu;
+}
+
+#endif /* META_MENU_COUNT */

@@ -18,10 +18,13 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using CanOpenXSD_1_1;
 using LibCanOpen;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace libEDSsharp
 {
@@ -40,6 +43,10 @@ namespace libEDSsharp
         public bool MetaProject = false;
         /// <summary>File name of the object dictionary the meta project belongs to</summary>
         public string MetaSource = "";
+        /// <summary>Menus of the display, parents before their submenus; empty: no menu structure</summary>
+        public List<MetaMenu> Menus = new List<MetaMenu>();
+        /// <summary>Maximum number of submenu levels below the main menu (used by editors), 0: not set</summary>
+        public uint MenuMaxDepth = 0;
 
         /// <summary>True, if nothing is set</summary>
         public bool IsEmpty
@@ -47,7 +54,7 @@ namespace libEDSsharp
             get
             {
                 return Languages.Count == 0 && string.IsNullOrEmpty(FallbackLanguage) && MaxLength.Count == 0
-                    && !MetaProject && string.IsNullOrEmpty(MetaSource);
+                    && !MetaProject && string.IsNullOrEmpty(MetaSource) && Menus.Count == 0 && MenuMaxDepth == 0;
             }
         }
 
@@ -63,7 +70,46 @@ namespace libEDSsharp
                 FallbackLanguage = FallbackLanguage,
                 MaxLength = new SortedDictionary<string, uint>(MaxLength, StringComparer.Ordinal),
                 MetaProject = MetaProject,
-                MetaSource = MetaSource
+                MetaSource = MetaSource,
+                Menus = Menus.Select(m => m.Clone()).ToList(),
+                MenuMaxDepth = MenuMaxDepth
+            };
+        }
+    }
+
+    /// <summary>
+    /// Menu of the display: object dictionary entries and submenus, see docs/meta-texts.md.
+    /// The menus refer to the entries by address; they do not hold copies.
+    /// </summary>
+    public class MetaMenu
+    {
+        /// <summary>Identifier of the main menu</summary>
+        public const string MainId = "0";
+
+        /// <summary>Identifier, "0" for the main menu</summary>
+        public string Id = "";
+        /// <summary>Identifier of the menu above, null for the main menu</summary>
+        public string ParentId = null;
+        /// <summary>Technical name by level, e.g. "Menu 1.2"; "Mainmenu" for the main menu</summary>
+        public string Label = "";
+        /// <summary>Display label per language</summary>
+        public SortedDictionary<string, string> Labels = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        /// <summary>Entries in display order: addresses as stored, e.g. "0x2100" (VAR or the object itself) or "0x2000:01"</summary>
+        public List<string> Items = new List<string>();
+
+        /// <summary>
+        /// Deep clone
+        /// </summary>
+        /// <returns>a deep clone</returns>
+        public MetaMenu Clone()
+        {
+            return new MetaMenu
+            {
+                Id = Id,
+                ParentId = ParentId,
+                Label = Label,
+                Labels = new SortedDictionary<string, string>(Labels, StringComparer.Ordinal),
+                Items = new List<string>(Items)
             };
         }
     }
@@ -179,6 +225,12 @@ namespace libEDSsharp
         public const string MetaProjectCharacteristic = "CO_metaProject";
         /// <summary>Characteristic with the file name of the object dictionary of a meta project</summary>
         public const string MetaSourceCharacteristic = "CO_metaSource";
+        /// <summary>Prefix of the characteristic of a menu, followed by its identifier; content: JSON with parentId, label and items</summary>
+        public const string MenuCharacteristicPrefix = "CO_menu:";
+        /// <summary>Prefix of the characteristic with a display label of a menu, followed by "&lt;identifier&gt;:&lt;language&gt;"</summary>
+        public const string MenuLabelCharacteristicPrefix = "CO_menuLabel:";
+        /// <summary>Characteristic with the maximum number of submenu levels</summary>
+        public const string MenuMaxDepthCharacteristic = "CO_menuMaxDepth";
 
         private static readonly string[] characteristicNames =
         {
@@ -388,6 +440,8 @@ namespace libEDSsharp
         public static MetaTextInfo ReadTextInfo(ProfileBody_Device_CANopen body_device)
         {
             var info = new MetaTextInfo();
+            // display labels of the menus by menu identifier; they may be stored before their menu
+            var menuLabels = new List<KeyValuePair<string, KeyValuePair<string, string>>>();
             foreach (characteristic c in Characteristics(body_device))
             {
                 string name = LabelText(c.characteristicName?.Items);
@@ -417,9 +471,100 @@ namespace libEDSsharp
                     case MetaSourceCharacteristic:
                         info.MetaSource = contents.FirstOrDefault() ?? "";
                         break;
+                    case MenuMaxDepthCharacteristic:
+                        if (uint.TryParse((contents.FirstOrDefault() ?? "").Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out uint depth))
+                            info.MenuMaxDepth = depth;
+                        break;
+                    default:
+                        if (name == null)
+                            break;
+                        if (name.StartsWith(MenuCharacteristicPrefix, StringComparison.Ordinal))
+                        {
+                            string id = name.Substring(MenuCharacteristicPrefix.Length);
+                            MetaMenu menu = ParseMenu(id, contents.FirstOrDefault());
+                            // the first menu with an identifier counts, like in CANopenEditor_Web
+                            if (menu != null && id.Length > 0 && !info.Menus.Any(m => m.Id == id))
+                                info.Menus.Add(menu);
+                        }
+                        else if (name.StartsWith(MenuLabelCharacteristicPrefix, StringComparison.Ordinal))
+                        {
+                            // "<identifier>:<language>"; the language has no colon
+                            string rest = name.Substring(MenuLabelCharacteristicPrefix.Length);
+                            int pos = rest.LastIndexOf(':');
+                            string text = contents.FirstOrDefault();
+                            if (pos > 0 && pos < rest.Length - 1 && !string.IsNullOrEmpty(text))
+                                menuLabels.Add(new KeyValuePair<string, KeyValuePair<string, string>>(
+                                    rest.Substring(0, pos), new KeyValuePair<string, string>(rest.Substring(pos + 1), text)));
+                        }
+                        break;
                 }
             }
+            foreach (var label in menuLabels)
+            {
+                MetaMenu menu = info.Menus.FirstOrDefault(m => m.Id == label.Key);
+                if (menu != null)
+                    menu.Labels[label.Value.Key] = label.Value.Value;
+            }
             return info;
+        }
+
+        /// <summary>
+        /// Reads a menu from the content of its characteristic: JSON with "parentId" (string or null),
+        /// "label" (technical name) and "items" (addresses), as CANopenEditor_Web writes it
+        /// </summary>
+        /// <param name="id">identifier of the menu</param>
+        /// <param name="json">content of the characteristic</param>
+        /// <returns>the menu, or null, if the content is not a JSON object</returns>
+        private static MetaMenu ParseMenu(string id, string json)
+        {
+            JObject data;
+            try
+            {
+                // no date parsing: labels and addresses are plain strings
+                using (var reader = new JsonTextReader(new StringReader(json ?? "")) { DateParseHandling = DateParseHandling.None })
+                    data = JObject.Load(reader);
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+            var menu = new MetaMenu { Id = id };
+            bool main = id == MetaMenu.MainId;
+            JToken parent = data["parentId"];
+            // a submenu without (valid) parent belongs to the main menu
+            menu.ParentId = main ? null : (parent != null && parent.Type == JTokenType.String ? (string)parent : MetaMenu.MainId);
+            JToken label = data["label"];
+            menu.Label = label != null && label.Type == JTokenType.String ? (string)label : "";
+            if (data["items"] is JArray items)
+            {
+                foreach (JToken item in items)
+                {
+                    if (item.Type == JTokenType.String)
+                        menu.Items.Add((string)item);
+                }
+            }
+            return menu;
+        }
+
+        /// <summary>
+        /// Content of the characteristic of a menu, see <see cref="ParseMenu"/>
+        /// </summary>
+        private static string MenuJson(MetaMenu menu)
+        {
+            var data = new JObject
+            {
+                ["parentId"] = menu.ParentId == null ? JValue.CreateNull() : new JValue(menu.ParentId),
+                ["label"] = menu.Label ?? "",
+                ["items"] = new JArray(menu.Items.Cast<object>().ToArray())
+            };
+            return data.ToString(Formatting.None);
+        }
+
+        private static bool IsTextInfoCharacteristic(string name)
+        {
+            return name != null && (characteristicNames.Contains(name) || name == MenuMaxDepthCharacteristic
+                || name.StartsWith(MenuCharacteristicPrefix, StringComparison.Ordinal)
+                || name.StartsWith(MenuLabelCharacteristicPrefix, StringComparison.Ordinal));
         }
 
         /// <summary>
@@ -444,7 +589,7 @@ namespace libEDSsharp
                     {
                         if (list?.characteristic != null)
                             list.characteristic = list.characteristic
-                                .Where(c => !characteristicNames.Contains(LabelText(c?.characteristicName?.Items)))
+                                .Where(c => !IsTextInfoCharacteristic(LabelText(c?.characteristicName?.Items)))
                                 .ToArray();
                     }
                 }
@@ -465,6 +610,15 @@ namespace libEDSsharp
             if (info.MaxLength.Count > 0)
                 added.Add(Characteristic(MaxLengthCharacteristic,
                     info.MaxLength.Select(kvp => kvp.Key + "=" + kvp.Value.ToString(CultureInfo.InvariantCulture))));
+            // menu structure, in the order CANopenEditor_Web writes it
+            if (info.MenuMaxDepth > 0)
+                added.Add(Characteristic(MenuMaxDepthCharacteristic, new[] { info.MenuMaxDepth.ToString(CultureInfo.InvariantCulture) }));
+            foreach (MetaMenu menu in info.Menus)
+            {
+                added.Add(Characteristic(MenuCharacteristicPrefix + menu.Id, new[] { MenuJson(menu) }));
+                foreach (var label in menu.Labels.Where(l => !string.IsNullOrEmpty(l.Value)))
+                    added.Add(Characteristic(MenuLabelCharacteristicPrefix + menu.Id + ":" + label.Key, new[] { label.Value }));
+            }
 
             if (body_device.DeviceFunction == null || body_device.DeviceFunction.Length == 0 || body_device.DeviceFunction[0] == null)
                 body_device.DeviceFunction = new DeviceFunction[] { new DeviceFunction() };
@@ -496,6 +650,18 @@ namespace libEDSsharp
             msg.Languages.AddRange(info.Languages);
             foreach (var kvp in info.MaxLength)
                 msg.MaxLength[kvp.Key] = kvp.Value;
+            if (info.Menus.Count > 0 || info.MenuMaxDepth > 0)
+            {
+                msg.MenuStructure = new CanOpen_MenuStructure { MaxDepth = info.MenuMaxDepth };
+                foreach (MetaMenu menu in info.Menus)
+                {
+                    var m = new CanOpen_Menu { Id = menu.Id ?? "", ParentId = menu.ParentId ?? "", Label = menu.Label ?? "" };
+                    foreach (var label in menu.Labels)
+                        m.Labels[label.Key] = label.Value;
+                    m.Items.AddRange(menu.Items);
+                    msg.MenuStructure.Menus.Add(m);
+                }
+            }
             return msg;
         }
 
@@ -515,6 +681,24 @@ namespace libEDSsharp
                 info.MaxLength[kvp.Key] = kvp.Value;
             info.MetaProject = msg.MetaProject;
             info.MetaSource = msg.MetaSource ?? "";
+            if (msg.MenuStructure != null)
+            {
+                info.MenuMaxDepth = msg.MenuStructure.MaxDepth;
+                foreach (CanOpen_Menu m in msg.MenuStructure.Menus)
+                {
+                    var menu = new MetaMenu
+                    {
+                        Id = m.Id ?? "",
+                        // protobuf has no null: the main menu has no parent, every other menu at least the main menu
+                        ParentId = m.Id == MetaMenu.MainId ? null : (string.IsNullOrEmpty(m.ParentId) ? MetaMenu.MainId : m.ParentId),
+                        Label = m.Label ?? ""
+                    };
+                    foreach (var label in m.Labels)
+                        menu.Labels[label.Key] = label.Value;
+                    menu.Items.AddRange(m.Items);
+                    info.Menus.Add(menu);
+                }
+            }
             return info;
         }
 

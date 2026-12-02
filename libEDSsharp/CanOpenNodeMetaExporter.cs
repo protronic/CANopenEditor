@@ -21,6 +21,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace libEDSsharp
 {
@@ -103,6 +104,27 @@ namespace libEDSsharp
             /// <summary>per language the pool offsets, aligned with Values</summary>
             public Dictionary<string, List<long>> Offsets = new Dictionary<string, List<long>>();
             public int Start;
+        }
+
+        /// <summary>Entry of a menu: an object dictionary address and the meta entry with its texts</summary>
+        private sealed class MenuItem
+        {
+            public MetaAddress Address;
+            public int Id;
+        }
+
+        private sealed class Menu
+        {
+            public MetaMenu Source;
+            /// <summary>Number in firmware, breadth-first: the submenus of a menu have consecutive numbers</summary>
+            public int Number;
+            public Menu Parent;
+            public List<Menu> Children = new List<Menu>();
+            public List<MenuItem> Items = new List<MenuItem>();
+            /// <summary>Name of the C constant, e.g. META_MENU_1_2</summary>
+            public string Constant;
+            /// <summary>language -> display label</summary>
+            public Dictionary<string, string> Labels = new Dictionary<string, string>();
         }
 
         private sealed class Pool
@@ -234,6 +256,20 @@ namespace libEDSsharp
                 listOfEntry.Add(e.Id, listIndex);
             }
 
+            // menus: after all other texts, so that a project without menus is exported exactly as before
+            List<Menu> menus = CollectMenus(meta, source, PREFIX, languages, fillFrom, mapping, byAddress);
+            var menuOffsets = new Dictionary<string, long[]>();
+            foreach (string lang in languages)
+            {
+                var arr = new long[menus.Count];
+                foreach (Menu m in menus)
+                {
+                    if (m.Labels.TryGetValue(lang, out string text))
+                        arr[m.Number] = pools[lang].Add(text);
+                }
+                menuOffsets[lang] = arr;
+            }
+
             // multipliers
             var multipliers = new List<KeyValuePair<Entry, decimal>>();
             foreach (Entry e in entries.Where(e => e.Multiplier != ""))
@@ -262,6 +298,8 @@ namespace libEDSsharp
                 Lists = lists,
                 ListOfEntry = listOfEntry,
                 Multipliers = multipliers,
+                Menus = menus,
+                MenuOffsets = menuOffsets,
                 OffsetType = offsetType,
                 Meta = meta
             };
@@ -275,8 +313,9 @@ namespace libEDSsharp
 
             int flash = ctx.FlashEstimate;
             Summary = string.Format(CultureInfo.InvariantCulture,
-                "{0} meta entries, {1} OD addresses, {2} languages ({3}), {4} value lists, approx. {5} bytes of constant data",
-                entries.Count, mapping.Count, languages.Count, string.Join(", ", languages), lists.Count, flash);
+                "{0} meta entries, {1} OD addresses, {2} languages ({3}), {4} value lists, {6}approx. {5} bytes of constant data",
+                entries.Count, mapping.Count, languages.Count, string.Join(", ", languages), lists.Count, flash,
+                menus.Count > 0 ? menus.Count.ToString(CultureInfo.InvariantCulture) + " menus, " : "");
         }
 
         #region collecting
@@ -467,6 +506,157 @@ namespace libEDSsharp
             }
         }
 
+        /// <summary>
+        /// Builds the menus of the display from the menu structure of the project: the main menu and its submenus
+        /// in breadth-first order, each with its labels and the entries that exist in firmware.
+        /// </summary>
+        /// <returns>the menus by number, empty if the project has no menu structure</returns>
+        private List<Menu> CollectMenus(EDSsharp meta, EDSsharp source, string PREFIX, List<string> languages, string fillFrom,
+            SortedDictionary<uint, int> mapping, Dictionary<MetaAddress, Entry> byAddress)
+        {
+            var result = new List<Menu>();
+            if (meta.textInfo.Menus.Count == 0)
+                return result;
+
+            // tree: the main menu is the root; a menu below an unknown menu or below itself goes below the main menu
+            var byId = new Dictionary<string, Menu>(StringComparer.Ordinal);
+            foreach (MetaMenu def in meta.textInfo.Menus)
+            {
+                if (!byId.ContainsKey(def.Id ?? ""))
+                    byId.Add(def.Id ?? "", new Menu { Source = def });
+            }
+            if (!byId.TryGetValue(MetaMenu.MainId, out Menu root))
+            {
+                root = new Menu { Source = new MetaMenu { Id = MetaMenu.MainId, Label = "Mainmenu" } };
+                byId.Add(MetaMenu.MainId, root);
+            }
+            foreach (MetaMenu def in meta.textInfo.Menus)
+            {
+                Menu menu = byId[def.Id ?? ""];
+                if (menu == root || menu.Source != def)
+                    continue;
+                Menu ancestor = null;
+                byId.TryGetValue(def.ParentId ?? MetaMenu.MainId, out ancestor);
+                Menu parent = ancestor;
+                // walk up to the main menu; more steps than menus means a cycle
+                for (int steps = 0; ancestor != null && ancestor != root && steps <= byId.Count; steps++)
+                {
+                    Menu next = null;
+                    if (ancestor == menu || !byId.TryGetValue(ancestor.Source.ParentId ?? MetaMenu.MainId, out next))
+                        next = null;
+                    ancestor = next;
+                }
+                if (ancestor != root)
+                {
+                    Warn($"Menu '{def.Label}': menu above not found, placed in the main menu");
+                    parent = root;
+                }
+                menu.Parent = parent;
+                parent.Children.Add(menu);
+            }
+
+            // breadth-first numbers
+            var queue = new Queue<Menu>();
+            queue.Enqueue(root);
+            while (queue.Count > 0)
+            {
+                Menu menu = queue.Dequeue();
+                menu.Number = result.Count;
+                result.Add(menu);
+                foreach (Menu child in menu.Children)
+                    queue.Enqueue(child);
+            }
+            if (result.Count >= 0xFFFF)
+                throw new InvalidOperationException("Too many menus");
+
+            // constants: "Menu 1.2" -> MENU_1_2
+            var used = new HashSet<string>(StringComparer.Ordinal);
+            var levelName = new Regex(@"^Menu\s+(\d+(?:\.\d+)*)$");
+            foreach (Menu menu in result)
+            {
+                string name;
+                Match match = levelName.Match(menu.Source.Label ?? "");
+                if (menu == root)
+                    name = "MAIN";
+                else if (match.Success)
+                    name = match.Groups[1].Value.Replace('.', '_');
+                else if (!string.IsNullOrWhiteSpace(menu.Source.Label))
+                    name = CIdentifier(menu.Source.Label.Trim()).ToUpperInvariant().TrimStart('_');
+                else
+                    name = "ID" + CIdentifier(menu.Source.Id);
+                string constant = PREFIX + "_MENU_" + name;
+                if (!used.Add(constant))
+                {
+                    constant += "_" + menu.Number.ToString(CultureInfo.InvariantCulture);
+                    used.Add(constant);
+                }
+                menu.Constant = constant;
+            }
+
+            uint maxLabel = meta.textInfo.MaxLength.TryGetValue(MetaTexts.KindLabel, out uint ml) ? ml
+                : (DefaultMaxLength.TryGetValue(MetaTexts.KindLabel, out ml) ? ml : 0);
+            foreach (Menu menu in result)
+            {
+                string where = $"Menu '{menu.Source.Label}'";
+
+                // labels in the exported languages; a fallback language that is not exported fills the gaps
+                foreach (string lang in languages)
+                {
+                    if (!menu.Source.Labels.TryGetValue(lang, out string text) || string.IsNullOrEmpty(text))
+                    {
+                        if (fillFrom == null || !menu.Source.Labels.TryGetValue(fillFrom, out text) || string.IsNullOrEmpty(text))
+                            continue;
+                    }
+                    menu.Labels[lang] = text;
+                    if (maxLabel > 0 && Characters(text) > maxLabel)
+                        Warn($"{where} label:{lang} has {Characters(text)} characters, more than {maxLabel}");
+                }
+                if (menu != root && menu.Labels.Count == 0)
+                    Warn($"{where} has no label");
+
+                // entries: object dictionary addresses with a meta entry in firmware
+                foreach (string text in menu.Source.Items)
+                {
+                    if (!MetaAddress.TryParse(text, out MetaAddress address))
+                    {
+                        Warn($"{where}: invalid address '{text}' ignored");
+                        continue;
+                    }
+                    // the object in the meta project, or in the object dictionary for an entry that only
+                    // uses the texts of another one (CO_metaRef) and has no entry of its own in the meta project
+                    bool inMeta = meta.ods.TryGetValue(address.Index, out ODentry od);
+                    if (!inMeta)
+                        source.ods.TryGetValue(address.Index, out od);
+                    bool isVar = od != null && (od.objecttype == ObjectType.VAR || od.subobjects.Count == 0);
+                    // an address without sub-index of a VAR means the VAR
+                    if (!address.SubIndex.HasValue && isVar)
+                        address = new MetaAddress(address.Index, 0);
+                    if (inMeta && address.SubIndex.HasValue && !(isVar ? address.SubIndex.Value == 0 : od.subobjects.ContainsKey(address.SubIndex.Value)))
+                        inMeta = false;
+
+                    uint key = ((uint)address.Index << 16) | (address.SubIndex.HasValue ? address.SubIndex.Value : 0x100u);
+                    if (mapping.TryGetValue(key, out int id))
+                    {
+                        menu.Items.Add(new MenuItem { Address = address, Id = id });
+                        continue;
+                    }
+                    string reason;
+                    if (!inMeta)
+                        reason = "is not in the meta project";
+                    else if (notExported.Contains(address))
+                        reason = "is not exported (CO_textExport none)";
+                    else if (!source.ods.TryGetValue(address.Index, out ODentry sourceOd) || sourceOd.prop.CO_disabled)
+                        reason = "is not in the object dictionary";
+                    else if (byAddress.TryGetValue(address, out Entry entry) && !entry.HasContent)
+                        reason = "has no texts";
+                    else
+                        reason = "has no meta entry";
+                    Warn($"{where}: {address} {reason}, left out");
+                }
+            }
+            return result;
+        }
+
         private static int Characters(string text)
         {
             int count = 0;
@@ -567,6 +757,9 @@ namespace libEDSsharp
             public List<ValueList> Lists;
             public SortedDictionary<int, int> ListOfEntry;
             public List<KeyValuePair<Entry, decimal>> Multipliers;
+            public List<Menu> Menus;
+            /// <summary>language -> pool offset of the label per menu number</summary>
+            public Dictionary<string, long[]> MenuOffsets;
             public EDSsharp Meta;
             public int FlashEstimate;
 
@@ -596,6 +789,8 @@ namespace libEDSsharp
             sb.AppendLine($"    Project:    {Comment(c.Meta.di.ProductName)}");
             sb.AppendLine($"    Languages:  {string.Join(", ", c.Languages)} (fallback: {c.Fallback})");
             sb.AppendLine($"    Entries:    {c.Entries.Count}");
+            if (c.Menus.Count > 0)
+                sb.AppendLine($"    Menus:      {c.Menus.Count}");
             sb.AppendLine("*******************************************************************************/");
             sb.AppendLine();
             sb.AppendLine($"#ifndef {guard}");
@@ -708,6 +903,75 @@ namespace libEDSsharp
             sb.AppendLine("/** Code of a language, e.g. \"de\", or NULL */");
             sb.AppendLine($"const char *{p}_language_code({p}_lang_t lang);");
             sb.AppendLine();
+            if (c.Menus.Count > 0)
+            {
+                sb.AppendLine("/** Number of a menu of the display */");
+                sb.AppendLine($"typedef uint16_t {p}_menu_t;");
+                sb.AppendLine();
+                sb.AppendLine("/** No menu */");
+                sb.AppendLine($"#define {P}_MENU_NONE 0xFFFFu");
+                sb.AppendLine();
+                sb.AppendLine("/** Number of menus */");
+                sb.AppendLine($"#define {P}_MENU_COUNT {c.Menus.Count}u");
+                sb.AppendLine();
+                sb.AppendLine("/** Menus: the main menu and its submenus, named after their level (\"Menu 1.2\": MENU_1_2) */");
+                foreach (Menu m in c.Menus)
+                {
+                    string label = m.Labels.TryGetValue(c.Fallback, out string text) ? text : m.Labels.Values.FirstOrDefault();
+                    sb.AppendLine($"#define {m.Constant} {m.Number}u /* {Comment(m.Source.Label + (string.IsNullOrEmpty(label) ? "" : ": " + label))} */");
+                }
+                sb.AppendLine();
+                sb.AppendLine("/** Entry of a menu: an entry of the object dictionary and the meta entry with its texts */");
+                sb.AppendLine("typedef struct {");
+                sb.AppendLine("    uint16_t index;    /**< Object index */");
+                sb.AppendLine("    uint8_t subIndex;  /**< Sub-index; 0 for a VAR and for an ARRAY or RECORD itself */");
+                sb.AppendLine("    uint8_t isObject;  /**< 1: the ARRAY or RECORD itself, 0: a VAR or a sub entry */");
+                sb.AppendLine($"    {p}_id_t id;      /**< Meta entry, as {p}_find() or {p}_find_object() return it */");
+                sb.AppendLine($"}} {p}_menu_item_t;");
+                sb.AppendLine();
+                sb.AppendLine($"/** Menu above a menu, or {P}_MENU_NONE for the main menu */");
+                sb.AppendLine($"{p}_menu_t {p}_menu_parent({p}_menu_t menu);");
+                sb.AppendLine();
+                sb.AppendLine("/** Number of submenus of a menu */");
+                sb.AppendLine($"uint16_t {p}_menu_child_count({p}_menu_t menu);");
+                sb.AppendLine();
+                sb.AppendLine("/**");
+                sb.AppendLine(" * Submenu of a menu by position, in display order.");
+                sb.AppendLine(" *");
+                sb.AppendLine($" * @param menu Menu, e.g. {P}_MENU_MAIN.");
+                sb.AppendLine($" * @param n Position, 0 .. {p}_menu_child_count() - 1.");
+                sb.AppendLine($" * @return The submenu, or {P}_MENU_NONE, if n is out of range.");
+                sb.AppendLine(" */");
+                sb.AppendLine($"{p}_menu_t {p}_menu_child({p}_menu_t menu, uint16_t n);");
+                sb.AppendLine();
+                sb.AppendLine("/** Number of entries of a menu (without its submenus) */");
+                sb.AppendLine($"uint16_t {p}_menu_item_count({p}_menu_t menu);");
+                sb.AppendLine();
+                sb.AppendLine("/**");
+                sb.AppendLine(" * Entry of a menu by position, in display order.");
+                sb.AppendLine(" *");
+                sb.AppendLine(" * @param menu Menu.");
+                sb.AppendLine($" * @param n Position, 0 .. {p}_menu_item_count() - 1.");
+                sb.AppendLine(" * @return The entry (constant, stays valid), or NULL, if n is out of range.");
+                sb.AppendLine(" */");
+                sb.AppendLine($"const {p}_menu_item_t *{p}_menu_item({p}_menu_t menu, uint16_t n);");
+                sb.AppendLine();
+                sb.AppendLine("/**");
+                sb.AppendLine(" * Label of a menu in the selected language, or in the fallback language,");
+                sb.AppendLine(" * if it is missing there. The text is constant and stays valid (UTF-8).");
+                sb.AppendLine(" *");
+                sb.AppendLine(" * @return Label, or NULL, if there is none.");
+                sb.AppendLine(" */");
+                sb.AppendLine($"const char *{p}_menu_label({p}_menu_t menu);");
+                sb.AppendLine();
+                sb.AppendLine("/**");
+                sb.AppendLine(" * Label of a menu in the given language, without fallback.");
+                sb.AppendLine(" *");
+                sb.AppendLine(" * @return Label, or NULL, if there is none.");
+                sb.AppendLine(" */");
+                sb.AppendLine($"const char *{p}_menu_label_lang({p}_menu_t menu, {p}_lang_t lang);");
+                sb.AppendLine();
+            }
             sb.AppendLine("#ifdef __cplusplus");
             sb.AppendLine("}");
             sb.AppendLine("#endif");
@@ -854,6 +1118,42 @@ namespace libEDSsharp
             }
             sb.AppendLine();
 
+            // menus
+            int menuItems = c.Menus.Sum(m => m.Items.Count);
+            if (c.Menus.Count > 0)
+            {
+                sb.AppendLine("/* Menus in breadth-first order: the submenus of a menu have consecutive numbers */");
+                sb.AppendLine($"static const {p}_menu_t {p}_menu_up[{P}_MENU_COUNT] = {{ {string.Join(", ", c.Menus.Select(m => m.Parent == null ? P + "_MENU_NONE" : m.Parent.Number.ToString(CultureInfo.InvariantCulture)))} }};");
+                sb.AppendLine($"static const {p}_menu_t {p}_menu_first[{P}_MENU_COUNT] = {{ {string.Join(", ", c.Menus.Select(m => m.Children.Count > 0 ? m.Children[0].Number : 0))} }}; /* first submenu */");
+                sb.AppendLine($"static const uint16_t {p}_menu_subs[{P}_MENU_COUNT] = {{ {string.Join(", ", c.Menus.Select(m => m.Children.Count))} }}; /* number of submenus */");
+                var starts = new List<int> { 0 };
+                foreach (Menu m in c.Menus)
+                    starts.Add(starts[starts.Count - 1] + m.Items.Count);
+                sb.AppendLine($"static const uint16_t {p}_menu_item_start[{P}_MENU_COUNT + 1u] = {{ {string.Join(", ", starts)} }};");
+                // 2 bytes each: menu above, first submenu, number of submenus, start of the entries
+                flash += c.Menus.Count * 8 + 2;
+                if (menuItems > 0)
+                {
+                    sb.AppendLine($"static const {p}_menu_item_t {p}_menu_items[{menuItems}] = {{");
+                    foreach (Menu m in c.Menus)
+                    {
+                        foreach (MenuItem item in m.Items)
+                            sb.AppendLine($"    {{ 0x{item.Address.Index:X4}u, {(item.Address.SubIndex.HasValue ? item.Address.SubIndex.Value : 0)}, {(item.Address.SubIndex.HasValue ? 0 : 1)}, {item.Id} }}, /* {Comment(m.Source.Label)}: {item.Address} */");
+                    }
+                    sb.AppendLine("};");
+                    flash += menuItems * 6; // index 2, sub-index 1, isObject 1, meta entry 2
+                }
+                // a language without any menu label needs no table (the fallback applies)
+                string MenuTable(string lang) { return c.MenuOffsets[lang].Any(o => o != 0) ? $"{p}_menu_{CIdentifier(lang)}" : "NULL"; }
+                foreach (string lang in c.Languages.Where(l => MenuTable(l) != "NULL"))
+                {
+                    sb.AppendLine($"static const {off} {p}_menu_{CIdentifier(lang)}[{P}_MENU_COUNT] = {{ {string.Join(", ", c.MenuOffsets[lang])} }};");
+                    flash += c.Menus.Count * offSize;
+                }
+                sb.AppendLine($"static const {off} *const {p}_menu_text[{P}_LANG_COUNT] = {{ {string.Join(", ", c.Languages.Select(MenuTable))} }};");
+                sb.AppendLine();
+            }
+
             sb.AppendLine($"static {p}_lang_t {p}_language = {P}_LANG_FALLBACK;");
             sb.AppendLine();
 
@@ -998,6 +1298,52 @@ namespace libEDSsharp
             sb.AppendLine($"const char *{p}_language_code({p}_lang_t lang) {{");
             sb.AppendLine($"    return (unsigned)lang < (unsigned){P}_LANG_COUNT ? {p}_lang_code[lang] : NULL;");
             sb.AppendLine("}");
+
+            if (c.Menus.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine($"{p}_menu_t {p}_menu_parent({p}_menu_t menu) {{");
+                sb.AppendLine($"    return menu < {P}_MENU_COUNT ? {p}_menu_up[menu] : {P}_MENU_NONE;");
+                sb.AppendLine("}");
+                sb.AppendLine();
+                sb.AppendLine($"uint16_t {p}_menu_child_count({p}_menu_t menu) {{");
+                sb.AppendLine($"    return menu < {P}_MENU_COUNT ? {p}_menu_subs[menu] : 0;");
+                sb.AppendLine("}");
+                sb.AppendLine();
+                sb.AppendLine($"{p}_menu_t {p}_menu_child({p}_menu_t menu, uint16_t n) {{");
+                sb.AppendLine($"    if (menu >= {P}_MENU_COUNT || n >= {p}_menu_subs[menu]) return {P}_MENU_NONE;");
+                sb.AppendLine($"    return ({p}_menu_t)({p}_menu_first[menu] + n);");
+                sb.AppendLine("}");
+                sb.AppendLine();
+                sb.AppendLine($"uint16_t {p}_menu_item_count({p}_menu_t menu) {{");
+                sb.AppendLine($"    return menu < {P}_MENU_COUNT ? (uint16_t)({p}_menu_item_start[menu + 1u] - {p}_menu_item_start[menu]) : 0;");
+                sb.AppendLine("}");
+                sb.AppendLine();
+                if (menuItems > 0)
+                {
+                    sb.AppendLine($"const {p}_menu_item_t *{p}_menu_item({p}_menu_t menu, uint16_t n) {{");
+                    sb.AppendLine($"    if (n >= {p}_menu_item_count(menu)) return NULL;");
+                    sb.AppendLine($"    return &{p}_menu_items[{p}_menu_item_start[menu] + n];");
+                    sb.AppendLine("}");
+                }
+                else
+                {
+                    sb.AppendLine($"const {p}_menu_item_t *{p}_menu_item({p}_menu_t menu, uint16_t n) {{ (void)menu; (void)n; return NULL; }}");
+                }
+                sb.AppendLine();
+                sb.AppendLine($"const char *{p}_menu_label_lang({p}_menu_t menu, {p}_lang_t lang) {{");
+                sb.AppendLine($"    {off} o;");
+                sb.AppendLine($"    if (menu >= {P}_MENU_COUNT || (unsigned)lang >= (unsigned){P}_LANG_COUNT || {p}_menu_text[lang] == NULL) return NULL;");
+                sb.AppendLine($"    o = {p}_menu_text[lang][menu];");
+                sb.AppendLine($"    return o != 0 ? {p}_pool[lang] + o : NULL;");
+                sb.AppendLine("}");
+                sb.AppendLine();
+                sb.AppendLine($"const char *{p}_menu_label({p}_menu_t menu) {{");
+                sb.AppendLine($"    const char *s = {p}_menu_label_lang(menu, {p}_language);");
+                sb.AppendLine($"    if (s == NULL && {p}_language != {P}_LANG_FALLBACK) s = {p}_menu_label_lang(menu, {P}_LANG_FALLBACK);");
+                sb.AppendLine("    return s;");
+                sb.AppendLine("}");
+            }
 
             c.FlashEstimate = flash;
             return sb.ToString();

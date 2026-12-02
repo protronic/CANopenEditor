@@ -17,6 +17,7 @@ Files without display texts are read and written exactly as before.
 | Text kind | What a text is used for, e.g. `label` or `tooltip`. |
 | Meta project | A project file (usually a copy of the object dictionary) that holds the texts for another object dictionary, called *user interface* in the editors. It is an XDD 1.1 file with the extension `.xui`, e.g. `device.xui` for `device.xdd`. Texts may also be stored directly in the object dictionary. |
 | Meta address | Optional reference from an object dictionary entry to the meta entry whose texts apply, so that several entries share one text (e.g. all RPDO communication parameters). |
+| Menu structure | Optional tree of menus for a display: a main menu with submenus, each with a label per language and a list of entries. Stored in the meta project, see "Menu structure". |
 
 ## Text kinds
 
@@ -143,6 +144,41 @@ An object dictionary entry whose meta address leads to such an entry has no
 texts (`meta_find` returns `META_ID_NONE`); an explicit `CO_metaRef` to it is
 reported as a warning.
 
+## Menu structure
+
+A meta project may hold the menus of the display: which entries the display
+shows, grouped in a main menu and submenus. The menus refer to the entries by
+address and hold no copies; an entry may be in several menus. CANopenEditor_Web
+edits them in the tab *Menu Structure*.
+
+The menus are characteristics next to the text settings, parents before their
+submenus, the submenus of a menu in display order:
+
+| Characteristic | Content |
+|---|---|
+| `CO_menuMaxDepth` | Maximum number of submenu levels below the main menu, e.g. `3` (used by editors) |
+| `CO_menu:<id>` | One menu as JSON: `{"parentId":"0","label":"Menu 1","items":["0x2100","0x2001:01"]}` |
+| `CO_menuLabel:<id>:<language>` | Display label of the menu in a language, e.g. `CO_menuLabel:1:de` = `Messwerte` |
+
+- `<id>` identifies a menu and does not change when it is moved. The main menu
+  has the identifier `0` and `"parentId":null`.
+- `label` is the technical name by level: `Mainmenu`, below it `Menu 1`,
+  `Menu 2`, their submenus `Menu 1.1`, `Menu 1.2`, … It is not translated.
+- `items` are the entries in display order: `0x2100` for a VAR or for an ARRAY
+  or RECORD itself, `0x2001:01` for a sub entry (the notation of `CO_metaRef`).
+- A menu whose `parentId` is unknown, or which is above itself, belongs to the
+  main menu. Of two menus with the same identifier the first one counts.
+
+In protobuf / JSON the menus are in `textInfo.menuStructure` (`maxDepth`,
+`menus` with `id`, `parentId`, `label`, `labels`, `items`; the main menu has an
+empty `parentId`). The field is written only if there are menus.
+
+The C export writes the menus that are stored into `meta.c` / `meta.h`, see
+below. An entry of a menu is exported if its address has a meta entry in
+firmware, following `CO_metaRef` like `meta_find()`. Entries that are not in
+the meta project, not exported (`CO_textExport = none`), without texts or not
+in the object dictionary are left out with a warning.
+
 ## C export: `meta.c` / `meta.h`
 
 Exporter "CanOpenNode Meta" in libEDSsharp:
@@ -164,7 +200,9 @@ EDSSharp --infile device.xui --outfile out/meta.c --type CanOpenNodeMeta [--odfi
   signs for numbers yourself).
 - Warnings: texts longer than the maximum length (`CO_textMaxLength`, by
   default label 32, tooltip 128, unit 8, value texts 16 characters), unknown
-  meta addresses and meta addresses of entries that are not exported.
+  meta addresses and meta addresses of entries that are not exported; for
+  menus: entries that are left out, submenus without label and labels longer
+  than the maximum label length.
 
 The generated code is plain C99 without dependencies and all data is `const`
 (flash); the only variable is the selected language.
@@ -177,6 +215,7 @@ The generated code is plain C99 without dependencies and all data is `const`
 | Object dictionary mapping | Sorted keys `index << 16 \| sub` (0x100: the object itself) and meta entries, binary search |
 | Value texts | Lists of sorted values with offsets per language; equal lists are stored once |
 | Multipliers | Sparse list with `float` multiplier and decimal places (from the written multiplier, `0.10` → 2) |
+| Menus (only if the project has a menu structure) | `meta_menu_t` (uint16), numbered breadth-first, so the submenus of a menu are consecutive; per menu the menu above, the first submenu, the number of submenus and the range of its entries; entries as `{ index, subIndex, isObject, meta entry }` (6 bytes); label offsets per language |
 
 ```c
 meta_id_t   meta_find(uint16_t index, uint8_t subIndex);   /* VAR or sub entry */
@@ -191,6 +230,28 @@ uint8_t     meta_decimals(meta_id_t id);
 void        meta_set_language(meta_lang_t lang);
 meta_lang_t meta_get_language(void);
 const char *meta_language_code(meta_lang_t lang);
+```
+
+With a menu structure the header also has the menus. `META_MENU_MAIN` is the
+main menu; the other constants follow the technical name (`Menu 1.2`:
+`META_MENU_1_2`). Without a menu structure nothing of this is generated, so
+`#ifdef META_MENU_COUNT` tells whether a project has menus.
+
+```c
+typedef struct {
+    uint16_t index;    /* object index */
+    uint8_t subIndex;  /* sub-index; 0 for a VAR and for an ARRAY or RECORD itself */
+    uint8_t isObject;  /* 1: the ARRAY or RECORD itself, 0: a VAR or a sub entry */
+    meta_id_t id;      /* meta entry, as meta_find() / meta_find_object() return it */
+} meta_menu_item_t;
+
+meta_menu_t meta_menu_parent(meta_menu_t menu);            /* META_MENU_NONE for the main menu */
+uint16_t    meta_menu_child_count(meta_menu_t menu);
+meta_menu_t meta_menu_child(meta_menu_t menu, uint16_t n); /* submenu n, in display order */
+uint16_t    meta_menu_item_count(meta_menu_t menu);
+const meta_menu_item_t *meta_menu_item(meta_menu_t menu, uint16_t n); /* entry n; NULL if out of range */
+const char *meta_menu_label(meta_menu_t menu);             /* selected language, fallback; NULL if none */
+const char *meta_menu_label_lang(meta_menu_t menu, meta_lang_t lang);
 ```
 
 The prefix `meta` is the name of the output file or `--odname`.
@@ -211,7 +272,7 @@ into the text buffer, which must not be the constant text. Such a label needs
 
 [`demo/meta/meta_lvgl.c`](../demo/meta/meta_lvgl.c) is a helper for LVGL 9
 that takes care of this: labels and drop-down lists that follow language
-changes, and formatting of raw values with multiplier, decimal places, unit
-and value texts. [`demo/meta/AGENTS.md`](../demo/meta/AGENTS.md) holds the
+changes, formatting of raw values with multiplier, decimal places, unit and
+value texts, and an `lv_menu` built from the menu structure. [`demo/meta/AGENTS.md`](../demo/meta/AGENTS.md) holds the
 rules and recipes for firmware code that uses the texts, written for coding
 agents; copy both into the firmware.

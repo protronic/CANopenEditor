@@ -94,6 +94,134 @@
                 <label lang="en">value=16</label>
               </q1:characteristicContent>
             </q1:characteristic>
+            <q1:characteristic>
+              <q1:characteristicName>
+                <label lang="en">CO_menuMaxDepth</label>
+              </q1:characteristicName>
+              <q1:characteristicContent>
+                <label lang="en">3</label>
+              </q1:characteristicContent>
+            </q1:characteristic>
+            <q1:characteristic>
+              <q1:characteristicName>
+                <label lang="en">CO_menu:0</label>
+              </q1:characteristicName>
+              <q1:characteristicContent>
+                <label lang="en">{"parentId":null,"label":"Mainmenu","items":[]}</label>
+              </q1:characteristicContent>
+            </q1:characteristic>
+            <q1:characteristic>
+              <q1:characteristicName>
+                <label lang="en">CO_menuLabel:0:de</label>
+              </q1:characteristicName>
+              <q1:characteristicContent>
+                <label lang="en">Hauptmenü</label>
+              </q1:characteristicContent>
+            </q1:characteristic>
+            <q1:characteristic>
+              <q1:characteristicName>
+                <label lang="en">CO_menuLabel:0:en</label>
+              </q1:characteristicName>
+              <q1:characteristicContent>
+                <label lang="en">Main menu</label>
+              </q1:characteristicContent>
+            </q1:characteristic>
+            <q1:characteristic>
+              <q1:characteristicName>
+                <label lang="en">CO_menu:1</label>
+              </q1:characteristicName>
+              <q1:characteristicContent>
+                <label lang="en">{"parentId":"0","label":"Menu 1","items":["0x2100","0x2001:01","0x2001:02","0x2001:03","0x2001:04","0x2003"]}</label>
+              </q1:characteristicContent>
+            </q1:characteristic>
+            <q1:characteristic>
+              <q1:characteristicName>
+                <label lang="en">CO_menuLabel:1:de</label>
+              </q1:characteristicName>
+              <q1:characteristicContent>
+                <label lang="en">Messwerte</label>
+              </q1:characteristicContent>
+            </q1:characteristic>
+            <q1:characteristic>
+              <q1:characteristicName>
+                <label lang="en">CO_menuLabel:1:en</label>
+              </q1:characteristicName>
+              <q1:characteristicContent>
+                <label lang="en">Measurements</label>
+              </q1:characteristicContent>
+            </q1:characteristic>
+            <q1:characteristic>
+              <q1:characteristicName>
+                <label lang="en">CO_menu:2</label>
+              </q1:characteristicName>
+              <q1:characteristicContent>
+                <label lang="en">{"parentId":"0","label":"Menu 2","items":["0x2000:01","0x2000:02","0x2000:03","0x2000:04","0x2002"]}</label>
+              </q1:characteristicContent>
+            </q1:characteristic>
+            <q1:characteristic>
+              <q1:characteristicName>
+                <label lang="en">CO_menuLabel:2:de</label>
+              </q1:characteristicName>
+              <q1:characteristicContent>
+                <label lang="en">Ausgänge</label>
+              </q1:characteristicContent>
+            </q1:characteristic>
+            <q1:characteristic>
+              <q1:characteristicName>
+                <label lang="en">CO_menuLabel:2:en</label>
+              </q1:characteristicName>
+              <q1:characteristicContent>
+                <label lang="en">Outputs</label>
+              </q1:characteristicContent>
+            </q1:characteristic>
+            <q1:characteristic>
+              <q1:characteristicName>
+                <label lang="en">CO_menu:3</label>
+              </q1:characteristicName>
+              <q1:characteristicContent>
+                <label lang="en">{"parentId":"0","label":"Menu 3","items":["0x2101","0x2103"]}</label>
+              </q1:characteristicContent>
+            </q1:characteristic>
+            <q1:characteristic>
+              <q1:characteristicName>
+                <label lang="en">CO_menuLabel:3:de</label>
+              </q1:characteristicName>
+              <q1:characteristicContent>
+                <label lang="en">Einstellungen</label>
+              </q1:characteristicContent>
+            </q1:characteristic>
+            <q1:characteristic>
+              <q1:characteristicName>
+                <label lang="en">CO_menuLabel:3:en</label>
+              </q1:characteristicName>
+              <q1:characteristicContent>
+                <label lang="en">Settings</label>
+              </q1:characteristicContent>
+            </q1:characteristic>
+            <q1:characteristic>
+              <q1:characteristicName>
+                <label lang="en">CO_menu:4</label>
+              </q1:characteristicName>
+              <q1:characteristicContent>
+                <label lang="en">{"parentId":"3","label":"Menu 3.1","items":["0x2102"]}</label>
+              </q1:characteristicContent>
+            </q1:characteristic>
+            <q1:characteristic>
+              <q1:characteristicName>
+                <label lang="en">CO_menuLabel:4:de</label>
+              </q1:characteristicName>
+              <q1:characteristicContent>
+                <label lang="en">Gerät</label>
+              </q1:characteristicContent>
+            </q1:characteristic>
+            <q1:characteristic>
+              <q1:characteristicName>
+                <label lang="en">CO_menuLabel:4:en</label>
+              </q1:characteristicName>
+              <q1:characteristicContent>
+                <label lang="en">Device</label>
+              </q1:characteristicContent>
+            </q1:characteristic>
           </q1:characteristicsList>
         </q1:capabilities>
       </q1:DeviceFunction>

@@ -152,6 +152,143 @@ namespace Tests
             AssertTexts(back);
         }
 
+        /// <summary>
+        /// Model() with a menu structure: the main menu with one entry, "Menu 1" with two entries and the
+        /// submenu "Menu 1.1", and "Menu 2" without entries
+        /// </summary>
+        internal static EDSsharp ModelWithMenus()
+        {
+            EDSsharp eds = Model();
+            eds.textInfo.MenuMaxDepth = 3;
+            eds.textInfo.Menus.Add(new MetaMenu { Id = "0", ParentId = null, Label = "Mainmenu", Items = { "0x2200" } });
+            var menu1 = new MetaMenu { Id = "1", ParentId = "0", Label = "Menu 1", Items = { "0x2100", "0x2110:01" } };
+            menu1.Labels["de"] = "Messwerte";
+            menu1.Labels["en"] = "Measurements";
+            eds.textInfo.Menus.Add(menu1);
+            var menu11 = new MetaMenu { Id = "3", ParentId = "1", Label = "Menu 1.1", Items = { "0x2110" } };
+            menu11.Labels["de"] = "Eingänge <\"analog\"> & mehr";
+            eds.textInfo.Menus.Add(menu11);
+            var menu2 = new MetaMenu { Id = "2", ParentId = "0", Label = "Menu 2" };
+            menu2.Labels["de"] = "Betrieb";
+            eds.textInfo.Menus.Add(menu2);
+            return eds;
+        }
+
+        private static void AssertMenus(MetaTextInfo info)
+        {
+            Assert.Equal(3u, info.MenuMaxDepth);
+            Assert.Equal(new[] { "0", "1", "3", "2" }, info.Menus.Select(m => m.Id));
+            Assert.Equal(new[] { null, "0", "1", "0" }, info.Menus.Select(m => m.ParentId));
+            Assert.Equal(new[] { "Mainmenu", "Menu 1", "Menu 1.1", "Menu 2" }, info.Menus.Select(m => m.Label));
+            Assert.Equal(new[] { "0x2200" }, info.Menus[0].Items);
+            Assert.Equal(new[] { "0x2100", "0x2110:01" }, info.Menus[1].Items);
+            Assert.Equal(new[] { "0x2110" }, info.Menus[2].Items);
+            Assert.Empty(info.Menus[3].Items);
+            Assert.Empty(info.Menus[0].Labels);
+            Assert.Equal("Messwerte", info.Menus[1].Labels["de"]);
+            Assert.Equal("Measurements", info.Menus[1].Labels["en"]);
+            Assert.Equal("Eingänge <\"analog\"> & mehr", info.Menus[2].Labels["de"]);
+            Assert.Equal("Betrieb", info.Menus[3].Labels["de"]);
+        }
+
+        [Fact]
+        public void Xdd_RoundTrip_KeepsMenus()
+        {
+            string path = Path.Combine(folder, "menu.xui");
+            new CanOpenXDD_1_1().WriteXML(path, ModelWithMenus(), false, false);
+
+            string xml = File.ReadAllText(path);
+            Assert.Contains(">CO_menuMaxDepth<", xml);
+            Assert.Contains(">CO_menu:1<", xml);
+            Assert.Contains(">CO_menuLabel:1:de<", xml);
+
+            EDSsharp loaded = XddLoader.Load(path);
+            AssertMenus(loaded.textInfo);
+            AssertTexts(loaded);
+
+            // saving the loaded file again does not duplicate the menus
+            string path2 = Path.Combine(folder, "menu2.xui");
+            new CanOpenXDD_1_1().WriteXML(path2, loaded, false, false);
+            string xml2 = File.ReadAllText(path2);
+            Assert.Equal(1, CountOf(xml2, ">CO_menu:1<"));
+            Assert.Equal(1, CountOf(xml2, ">CO_menuMaxDepth<"));
+            AssertMenus(XddLoader.Load(path2).textInfo);
+        }
+
+        [Fact]
+        public void Json_RoundTrip_KeepsMenus()
+        {
+            string path = Path.Combine(folder, "menu.json");
+            new CanOpenXDD_1_1().WriteProtobuf(path, ModelWithMenus(), true);
+            Assert.Contains("\"menuStructure\"", File.ReadAllText(path));
+            AssertMenus(new CanOpenXDD_1_1().ReadProtobuf(path, true).textInfo);
+
+            var proto = MappingEDS.MapToProtobuffer(ModelWithMenus());
+            Assert.Equal("", proto.TextInfo.MenuStructure.Menus[0].ParentId);
+            Assert.Equal("Messwerte", proto.TextInfo.MenuStructure.Menus[1].Labels["de"]);
+            AssertMenus(MappingEDS.MapFromProtobuffer(proto).textInfo);
+
+            // a project without menus has no menu structure in JSON
+            string plain = Path.Combine(folder, "plain.json");
+            new CanOpenXDD_1_1().WriteProtobuf(plain, Model(), true);
+            Assert.DoesNotContain("menuStructure", File.ReadAllText(plain));
+            Assert.Empty(new CanOpenXDD_1_1().ReadProtobuf(plain, true).textInfo.Menus);
+        }
+
+        [Fact]
+        public void Xdd_ReadsMenusWrittenByWebEditor()
+        {
+            // characteristics as CANopenEditor_Web writes them (JSON in the content), plus what a damaged file may hold
+            string Characteristic(string name, string content)
+            {
+                return "<q1:characteristic><q1:characteristicName><label lang=\"en\">" + name + "</label></q1:characteristicName>"
+                    + "<q1:characteristicContent><label lang=\"en\">" + content + "</label></q1:characteristicContent></q1:characteristic>";
+            }
+            string menus = Characteristic("CO_menuLabel:4:de", "Ausg&#228;nge") // label before its menu
+                + Characteristic("CO_menuMaxDepth", "4")
+                + Characteristic("CO_menu:0", "{&quot;parentId&quot;:null,&quot;label&quot;:&quot;Mainmenu&quot;,&quot;items&quot;:[]}")
+                + Characteristic("CO_menu:1", "{&quot;parentId&quot;:&quot;0&quot;,&quot;label&quot;:&quot;Menu 1&quot;,&quot;items&quot;:[&quot;0x2110:01&quot;,&quot;0x2100&quot;,7]}")
+                + Characteristic("CO_menuLabel:1:de", "Eing&#228;nge")
+                + Characteristic("CO_menuLabel:1:pt-BR", "Entradas")
+                + Characteristic("CO_menu:4", "{&quot;parentId&quot;:&quot;1&quot;,&quot;label&quot;:&quot;2026-01-31T10:00:00&quot;,&quot;items&quot;:[&quot;0x2200&quot;]}")
+                + Characteristic("CO_menu:5", "{&quot;parentId&quot;:17,&quot;items&quot;:&quot;none&quot;}") // no valid parent, label or items
+                + Characteristic("CO_menu:1", "{&quot;parentId&quot;:&quot;0&quot;,&quot;label&quot;:&quot;twice&quot;,&quot;items&quot;:[]}")
+                + Characteristic("CO_menu:6", "not json")
+                + Characteristic("CO_menuLabel:9:de", "ohne Men&#252;");
+
+            string path = Path.Combine(folder, "web.xui");
+            new CanOpenXDD_1_1().WriteXML(path, Model(), false, false);
+            string xml = File.ReadAllText(path);
+            int end = xml.LastIndexOf("</q1:characteristicsList>", StringComparison.Ordinal);
+            Assert.True(end > 0);
+            File.WriteAllText(path, xml.Substring(0, end) + menus + xml.Substring(end));
+
+            MetaTextInfo info = XddLoader.Load(path).textInfo;
+            Assert.Equal(4u, info.MenuMaxDepth);
+            Assert.Equal(new[] { "0", "1", "4", "5" }, info.Menus.Select(m => m.Id));
+            Assert.Equal(new[] { null, "0", "1", "0" }, info.Menus.Select(m => m.ParentId));
+            Assert.Equal(new[] { "Mainmenu", "Menu 1", "2026-01-31T10:00:00", "" }, info.Menus.Select(m => m.Label));
+            Assert.Equal(new[] { "0x2110:01", "0x2100" }, info.Menus[1].Items);
+            Assert.Equal("Eingänge", info.Menus[1].Labels["de"]);
+            Assert.Equal("Entradas", info.Menus[1].Labels["pt-BR"]);
+            Assert.Equal("Ausgänge", info.Menus[2].Labels["de"]);
+            Assert.Empty(info.Menus[3].Items);
+            // the other text settings of the file are still there
+            Assert.Equal(new[] { "de", "en" }, info.Languages);
+        }
+
+        [Fact]
+        public void Clone_CopiesMenus()
+        {
+            MetaTextInfo info = ModelWithMenus().textInfo;
+            MetaTextInfo clone = info.Clone();
+            clone.Menus[1].Items.Add("0x2200");
+            clone.Menus[1].Labels["de"] = "geändert";
+            AssertMenus(info);
+            Assert.False(info.IsEmpty);
+            Assert.False(new MetaTextInfo { MenuMaxDepth = 2 }.IsEmpty);
+        }
+
         [Fact]
         public void FileWithoutTexts_IsWrittenAsBefore()
         {

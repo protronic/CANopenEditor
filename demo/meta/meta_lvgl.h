@@ -69,10 +69,49 @@ bool meta_lvgl_dropdown_value(lv_obj_t *dropdown, meta_id_t id, int32_t *value);
 char *meta_lvgl_format(meta_id_t id, int32_t raw, char *buf, size_t size);
 
 /**
- * Selects the language and updates all labels and drop-down lists bound with
- * meta_lvgl_label() and meta_lvgl_dropdown() on all screens.
+ * Selects the language and updates all labels, drop-down lists and menus bound
+ * or created with the functions of this file, on all screens.
  */
 void meta_lvgl_set_language(meta_lang_t lang);
+
+#ifdef META_MENU_COUNT /* the project has a menu structure (tab "Menu Structure" of the editor) */
+
+/**
+ * Shows the label of a menu in an LVGL label and keeps it up to date when the
+ * language changes. A missing label shows as empty label. For the long mode
+ * the same holds as for meta_lvgl_label().
+ *
+ * @param label LVGL label.
+ * @param menu Menu, e.g. META_MENU_MAIN or meta_menu_child(META_MENU_MAIN, 0).
+ */
+void meta_lvgl_menu_label(lv_obj_t *label, meta_menu_t menu);
+
+/**
+ * Called for every entry of a menu while meta_lvgl_menu_create() builds the
+ * page of the menu. The row already shows the label of the entry; add the
+ * widget for its value here.
+ *
+ * @param row Row of the entry (a flex row).
+ * @param item The entry: object dictionary address and meta entry.
+ * @param user_data As passed to meta_lvgl_menu_create().
+ */
+typedef void (*meta_lvgl_menu_item_cb_t)(lv_obj_t *row, const meta_menu_item_t *item, void *user_data);
+
+/**
+ * Creates an lv_menu from the menu structure: one page per menu, with a row
+ * for every submenu (a click opens its page) and a row for every entry, in the
+ * order of the menu structure. The page titles in the header, the submenu
+ * rows and the entry labels follow the language.
+ *
+ * @param parent Parent object.
+ * @param root Menu shown first, usually META_MENU_MAIN.
+ * @param item_cb Adds the value widget to the row of an entry; may be NULL.
+ * @param user_data Passed to item_cb.
+ * @return The lv_menu.
+ */
+lv_obj_t *meta_lvgl_menu_create(lv_obj_t *parent, meta_menu_t root, meta_lvgl_menu_item_cb_t item_cb, void *user_data);
+
+#endif /* META_MENU_COUNT */
 
 #ifdef __cplusplus
 }

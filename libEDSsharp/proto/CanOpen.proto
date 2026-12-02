@@ -183,6 +183,24 @@ message CanOpen_TextInfo
     map<string, uint32> maxLength = 3; // Maximum length in characters per text kind, e.g. "label": 16.
     bool metaProject = 4; // True, if this file is a meta project: it holds texts for another object dictionary.
     string metaSource = 5; // File name of the object dictionary the meta project belongs to.
+    CanOpen_MenuStructure menuStructure = 6; // Menus of the display (optional).
+}
+
+/* Menu of the display: object dictionary entries and submenus in display order. See docs/meta-texts.md. */
+message CanOpen_Menu
+{
+    string id = 1; // Identifier of the menu; "0" is the main menu.
+    string parentId = 2; // Identifier of the menu above. Empty: the main menu itself.
+    string label = 3; // Technical name by level, e.g. "Menu 1.2".
+    map<string, string> labels = 4; // Display label per language, e.g. "de": "Eingänge".
+    repeated string items = 5; // Entries in display order: addresses like "0x2100" or "0x2000:01".
+}
+
+/* Menus of the display, parents before their submenus. */
+message CanOpen_MenuStructure
+{
+    uint32 maxDepth = 1; // Maximum number of submenu levels below the main menu (used by editors). 0: not set.
+    repeated CanOpen_Menu menus = 2;
 }
 
 /* CANopen Device description object. */
