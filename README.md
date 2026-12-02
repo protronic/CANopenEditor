@@ -134,17 +134,17 @@ Contributors
                 </a>
             </td>
             <td align="center">
-                <a href="https://github.com/nimrof">
-                    <img src="https://avatars.githubusercontent.com/u/9848846?v=4" width="100;" alt="nimrof"/>
-                    <br />
-                    <sub><b>nimrof</b></sub>
-                </a>
-            </td>
-            <td align="center">
                 <a href="https://github.com/claude">
                     <img src="https://avatars.githubusercontent.com/u/81847?v=4" width="100;" alt="claude"/>
                     <br />
                     <sub><b>claude</b></sub>
+                </a>
+            </td>
+            <td align="center">
+                <a href="https://github.com/nimrof">
+                    <img src="https://avatars.githubusercontent.com/u/9848846?v=4" width="100;" alt="nimrof"/>
+                    <br />
+                    <sub><b>nimrof</b></sub>
                 </a>
             </td>
             <td align="center">
