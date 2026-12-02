@@ -15,7 +15,8 @@ Code umformatieren, Änderungen testen, komplexe Stellen und Magic Numbers komme
 | `Tests/` | xUnit-Tests für libEDSsharp und CLI | net481; net8.0 |
 | `GUITests/` | Headless-Tests für EDSEditorGUI2 | net8.0 |
 
-`demo/` enthält Beispiele für Firmware-Projekte; deren `AGENTS.md` gilt nur dort.
+`demo/` enthält Beispiele und Anweisungen für Firmware- und Web-Projekte (zum Kopieren
+dorthin); deren `AGENTS.md` gelten nur dort.
 
 ## Befehle (Linux, .NET 8)
 - Tests: `dotnet test Tests/Tests.csproj -p:BuildNet8=true -f net8.0`

@@ -109,3 +109,23 @@ nicht initialisierbar (alle `OD_CNT_*` fehlen).
 
 `meta/` enthält ein Meta-Projekt mit mehrsprachigen Anzeigetexten zu Demo-IO
 und ein Beispiel für LVGL 9, siehe [`meta/README.md`](meta/README.md).
+
+## Anweisungen für Coding-Agenten (`AGENTS.md`)
+
+Die Anweisungen sind zum Kopieren in das jeweilige Firmware- bzw. Web-Projekt
+gedacht. Welche gebraucht wird, hängt von der Rolle des Geräts ab:
+
+| Gerät | Erzeugte Dateien | Anweisung |
+|---|---|---|
+| Knoten ohne Anzeige (IO-Modul, Sensor, Antrieb) | `OD.c`, `OD.h` | [`AGENTS.md`](AGENTS.md): Objektverzeichnis in STM32-Firmware mit CANopenNode |
+| „Master“ und jedes Gerät mit Display | `OD.c`, `OD.h` und `meta.c`, `meta.h` | [`AGENTS.md`](AGENTS.md) und [`meta/AGENTS.md`](meta/AGENTS.md) (Texte und Menüs mit LVGL 9) |
+| Web-Anwendung | `meta.json`, `OD.json` | [`web/AGENTS.md`](web/AGENTS.md) mit dem Modul [`web/meta.ts`](web/meta.ts) |
+
+Die C-Beispiele darin sind gegen CANopenNode (protronic/canopennode), den
+STM32-Treiber (protronic/CANopenSTM32), LVGL 9.2 und das Objektverzeichnis des
+Demo-IO übersetzt und auf dem PC ausgeführt, die TypeScript-Beispiele mit
+Node.js gegen die JSON-Exporte des Demo-IO. Tests des Web-Moduls:
+
+```sh
+node --test web/meta.test.ts     # Node.js 22.18 oder neuer
+```

@@ -7,6 +7,13 @@ values and the menus of the display (which menus there are and which entries
 each one shows) come from generated files. This file says how to use them and
 what not to do.
 
+This file is for devices that show something: a display, or a "master" with
+a user interface. Such a device has an object dictionary like every node
+(`OD.c` / `OD.h`, see [`../AGENTS.md`](../AGENTS.md)) and adds the texts and
+menus for it. A node without display needs only the object dictionary and none
+of this; a web application uses `meta.json` instead (see
+[`../web/AGENTS.md`](../web/AGENTS.md)).
+
 To use it, copy this file together with `meta_lvgl.c` and `meta_lvgl.h` into
 the firmware folder that holds the generated `meta.c` / `meta.h`, or append it
 to the `AGENTS.md` in the root of the firmware repository. Adapt the paths in
@@ -90,10 +97,15 @@ to the `AGENTS.md` in the root of the firmware repository. Adapt the paths in
       order or a new submenu is a change of the `.xui` and a regeneration,
       not a code change.
     - An entry of a menu is a `meta_menu_item_t`: `index` and `subIndex` to
-      read and write the value in the object dictionary, `id` for its texts.
-      With `isObject` set the entry is an ARRAY or RECORD as a whole: show its
-      label as a heading or open a page with its sub entries
-      (`meta_find(index, sub)`); it has no value of its own.
+      read and write the value in the object dictionary of the device,
+      `dataType` (`META_TYPE_INTEGER16`, …) for the width and kind of that
+      value, `id` for its texts. With `isObject` set the entry is an ARRAY or
+      RECORD as a whole: show its label as a heading or open a page with its
+      sub entries (`meta_find(index, sub)`); it has no value of its own and
+      `dataType` 0.
+    - Read and write the values of menu entries by `index`, `subIndex` and
+      `dataType` (see "Menus"), not with a `switch` over addresses and not
+      with a table of data types in firmware code.
     - Menu numbers (`meta_menu_t`) change with every regeneration, like
       `meta_id_t`: never compute or store them. `META_MENU_1_2` (the menu
       "Menu 1.2" of the editor) is for code that treats one menu specially; if
@@ -124,7 +136,8 @@ to the `AGENTS.md` in the root of the firmware repository. Adapt the paths in
 | `meta_lvgl_set_language(lang)` | Selects the language and updates all bound widgets |
 | `META_MENU_MAIN`, `META_MENU_1`, `META_MENU_1_2` | The main menu, "Menu 1", "Menu 1.2" of the editor (`meta_menu_t`); `META_MENU_COUNT`, `META_MENU_NONE` |
 | `meta_menu_child_count(menu)`, `meta_menu_child(menu, n)` | Submenus of a menu in display order; `META_MENU_NONE` if `n` is out of range |
-| `meta_menu_item_count(menu)`, `meta_menu_item(menu, n)` | Entries of a menu in display order as `const meta_menu_item_t *` (`index`, `subIndex`, `isObject`, `id`); `NULL` if `n` is out of range. The pointer stays valid |
+| `meta_menu_item_count(menu)`, `meta_menu_item(menu, n)` | Entries of a menu in display order as `const meta_menu_item_t *` (`index`, `subIndex`, `isObject`, `id`, `dataType`); `NULL` if `n` is out of range. The pointer stays valid |
+| `META_TYPE_BOOLEAN`, `META_TYPE_INTEGER16`, `META_TYPE_REAL32`, `META_TYPE_VISIBLE_STRING`, … | Values of `dataType`: the CANopen data type of the entry (0x0001 BOOLEAN … 0x001B UNSIGNED64), as in the object dictionary |
 | `meta_menu_parent(menu)` | Menu above, `META_MENU_NONE` for the main menu |
 | `meta_menu_label(menu)`, `meta_menu_label_lang(menu, lang)` | Label of a menu like `meta_text()` / `meta_text_lang()`, or `NULL` |
 | `meta_lvgl_menu_label(label, menu)` | Label that shows the label of a menu and follows the language |
@@ -251,20 +264,172 @@ int32_t ui_to_raw(meta_id_t id, float displayed)
 
 ## Menus
 
-With the helper, the menus of the display are one call. `meta_lvgl_menu_create()`
-builds an `lv_menu` with a page per menu; the firmware only adds the value of
-each entry in a callback and keeps the values up to date. `app_od_read()`
-stands for the firmware's own access to the object dictionary.
+A menu entry names a value in the object dictionary of the device itself. (A
+master shows values of other nodes through the objects of its own dictionary
+that receive them by PDO.) CANopenNode knows the size of an entry but not its
+data type, so `meta.h` supplies it. With these functions every entry of every
+menu is read and written without code per address:
 
 ```c
-int32_t app_od_read(uint16_t index, uint8_t subIndex); /* provided by the firmware */
+#include "CANopen.h"
+#include "OD.h"
 
+void app_canopen_od_lock(void); /* provided by the firmware, see ../AGENTS.md */
+void app_canopen_od_unlock(void);
+
+typedef union {
+    uint8_t u8;
+    int8_t i8;
+    uint16_t u16;
+    int16_t i16;
+    uint32_t u32;
+    int32_t i32;
+    float32_t f32;
+} ui_od_value_t;
+
+/* Number of bytes of a numeric data type, 0 for everything else (strings, DOMAIN, 64 bit). */
+static OD_size_t ui_od_size(uint16_t dataType)
+{
+    switch (dataType) {
+        case META_TYPE_BOOLEAN:
+        case META_TYPE_INTEGER8:
+        case META_TYPE_UNSIGNED8: return 1;
+        case META_TYPE_INTEGER16:
+        case META_TYPE_UNSIGNED16: return 2;
+        case META_TYPE_INTEGER32:
+        case META_TYPE_UNSIGNED32:
+        case META_TYPE_REAL32: return 4;
+        default: return 0;
+    }
+}
+
+/* Reads the value of a menu entry as the raw value meta_lvgl_format() expects. False if the entry
+   is no number, is not in the object dictionary, or does not fit into an int32_t. */
+bool ui_od_read(const meta_menu_item_t *item, int32_t *raw)
+{
+    OD_entry_t *entry = OD_find(OD, item->index);
+    OD_size_t size = ui_od_size(item->dataType);
+    ui_od_value_t v;
+    ODR_t ret;
+
+    if ((entry == NULL) || (size == 0)) {
+        return false;
+    }
+    app_canopen_od_lock();
+    ret = OD_get_value(entry, item->subIndex, &v, size, false);
+    app_canopen_od_unlock();
+    if (ret != ODR_OK) {
+        return false;
+    }
+
+    switch (item->dataType) {
+        case META_TYPE_INTEGER8: *raw = v.i8; break;
+        case META_TYPE_INTEGER16: *raw = v.i16; break;
+        case META_TYPE_UNSIGNED16: *raw = v.u16; break;
+        case META_TYPE_INTEGER32: *raw = v.i32; break;
+        case META_TYPE_UNSIGNED32:
+            if (v.u32 > (uint32_t)INT32_MAX) {
+                return false;
+            }
+            *raw = (int32_t)v.u32;
+            break;
+        case META_TYPE_REAL32: {
+            /* A REAL32 holds the displayed value itself; its multiplier is the step that is shown. */
+            float32_t step = meta_multiplier(item->id);
+            float32_t steps = (step != 0.0f) ? (v.f32 / step) : v.f32;
+            *raw = (int32_t)(steps + ((steps < 0.0f) ? -0.5f : 0.5f));
+            break;
+        }
+        default: *raw = v.u8; break; /* BOOLEAN, UNSIGNED8 */
+    }
+    return true;
+}
+
+/* Writes a raw value (from ui_to_raw() or meta_lvgl_dropdown_value()) to a menu entry. False if
+   the value does not fit the data type or the entry cannot be written. */
+bool ui_od_write(const meta_menu_item_t *item, int32_t raw)
+{
+    OD_entry_t *entry = OD_find(OD, item->index);
+    OD_size_t size = ui_od_size(item->dataType);
+    ui_od_value_t v;
+    bool fits = true;
+    ODR_t ret;
+
+    switch (item->dataType) {
+        case META_TYPE_BOOLEAN: fits = (raw == 0) || (raw == 1); v.u8 = (uint8_t)raw; break;
+        case META_TYPE_UNSIGNED8: fits = (raw >= 0) && (raw <= UINT8_MAX); v.u8 = (uint8_t)raw; break;
+        case META_TYPE_INTEGER8: fits = (raw >= INT8_MIN) && (raw <= INT8_MAX); v.i8 = (int8_t)raw; break;
+        case META_TYPE_UNSIGNED16: fits = (raw >= 0) && (raw <= UINT16_MAX); v.u16 = (uint16_t)raw; break;
+        case META_TYPE_INTEGER16: fits = (raw >= INT16_MIN) && (raw <= INT16_MAX); v.i16 = (int16_t)raw; break;
+        case META_TYPE_UNSIGNED32: fits = (raw >= 0); v.u32 = (uint32_t)raw; break;
+        case META_TYPE_REAL32: v.f32 = (float32_t)raw * meta_multiplier(item->id); break;
+        default: v.i32 = raw; break; /* INTEGER32; everything else has size 0 */
+    }
+    if ((entry == NULL) || (size == 0) || !fits) {
+        return false;
+    }
+    app_canopen_od_lock();
+    ret = OD_set_value(entry, item->subIndex, &v, size, false);
+    app_canopen_od_unlock();
+    return ret == ODR_OK;
+}
+
+/* True if the entry may be changed (write access by SDO in the object dictionary). */
+bool ui_od_writable(const meta_menu_item_t *item)
+{
+    OD_entry_t *entry = OD_find(OD, item->index);
+    OD_IO_t io;
+
+    return (entry != NULL) && (OD_getSub(entry, item->subIndex, &io, false) == ODR_OK)
+           && ((io.stream.attribute & ODA_SDO_W) != 0);
+}
+
+/* Text of the value of a menu entry: the formatted number or the string of a VISIBLE_STRING;
+   empty if the entry has no value that can be shown. */
+const char *ui_od_text(const meta_menu_item_t *item, char *buf, size_t size)
+{
+    int32_t raw;
+
+    buf[0] = '\0';
+    if (item->dataType == META_TYPE_VISIBLE_STRING) {
+        OD_entry_t *entry = OD_find(OD, item->index);
+        OD_IO_t io;
+        OD_size_t count = 0;
+
+        if ((entry != NULL) && (OD_getSub(entry, item->subIndex, &io, false) == ODR_OK)) {
+            ODR_t ret;
+            app_canopen_od_lock();
+            ret = io.read(&io.stream, buf, (OD_size_t)(size - 1), &count);
+            app_canopen_od_unlock();
+            buf[((ret == ODR_OK) || (ret == ODR_PARTIAL)) ? count : 0] = '\0';
+        }
+        return buf;
+    }
+    return ui_od_read(item, &raw) ? meta_lvgl_format(item->id, raw, buf, size) : buf;
+}
+```
+
+- A write from the display is a local write: CANopenNode checks neither the
+  access rights nor the limits of the object. Offer editing only where
+  `ui_od_writable()` is true, and check the range before `ui_od_write()` where
+  the object has limits (`OD_MIN_…` / `OD_MAX_…` in `OD.h`, or an extension
+  on the entry that rejects the value).
+- A REAL32 entry is shown with the decimals of its multiplier: 21.53 with the
+  multiplier 0.1 reads "21.5". Without multiplier it is shown without decimals.
+- `ui_od_read()` goes through extensions on the entry, so a value computed by
+  the firmware is shown the same way an SDO client sees it.
+
+With the helper, the menus of the display are one call. `meta_lvgl_menu_create()`
+builds an `lv_menu` with a page per menu; the firmware only adds the value of
+each entry in a callback and keeps the values up to date.
+
+```c
 /* Shows the current value of the entry a value label was created for. */
 void ui_menu_value_update(lv_obj_t *value)
 {
     const meta_menu_item_t *item = (const meta_menu_item_t *)lv_obj_get_user_data(value);
     char text[32];
-    lv_label_set_text(value, meta_lvgl_format(item->id, app_od_read(item->index, item->subIndex), text, sizeof text));
+    lv_label_set_text(value, ui_od_text(item, text, sizeof text));
 }
 
 /* Called by meta_lvgl_menu_create() for every entry: adds the value to the row of the entry. */
@@ -322,9 +487,10 @@ void ui_menu_fill(lv_obj_t *cont, meta_menu_t menu, lv_event_cb_t open_cb)
     for (i = 0; i < meta_menu_item_count(menu); i++) {
         const meta_menu_item_t *item = meta_menu_item(menu, i);
         lv_obj_t *value;
+        char text[32];
         ui_value_row(cont, item->id, &value);
         if (!item->isObject) {
-            ui_value_row_update(value, item->id, app_od_read(item->index, item->subIndex));
+            lv_label_set_text(value, ui_od_text(item, text, sizeof text));
         }
     }
 }
@@ -427,7 +593,10 @@ EDSSharp --export-project --infile <device>.xui --odfile <device>.xdd \
 ```
 
 - `EDSSharp` is `EDSSharp.exe` on Windows or `dotnet EDSSharp.dll`, release
-  `protronic-v4.2.3.13` or newer (older ones do not read `.xui` files).
+  `protronic-v4.2.3.15` or newer (older ones do not write the menus with
+  `dataType`).
+- Regenerate `OD.c` / `OD.h` in the same script (see `../AGENTS.md`), so the
+  texts and the object dictionary never get out of step.
 - Keep `--odfile`: it supplies the object dictionary addresses and their UI
   addresses. Without it EDSSharp looks for the object dictionary named in the
   `.xui` next to that file and, if it is not there, knows only the addresses
@@ -475,3 +644,5 @@ path. Nothing else is needed.
 | An entry is missing in a menu on the display | It was left out at export (the export printed a `WARNING`): not exported into firmware, without texts, or not in the object dictionary | Switch on *Export to firmware (meta.c)* or give it texts in the editor, then regenerate |
 | A submenu row or page title is empty | The submenu has no label | Enter the labels in the tab *Menu Structure* |
 | Value shows without decimals or unit | No multiplier or unit for the entry | Set them in the editor (tab *Localization*, *Unit* and *Multiplier*) |
+| `dataType` or `META_TYPE_…` is undefined | `meta.h` was generated by an older EDSSharp | Regenerate with the release named in "Regenerating" |
+| A menu entry shows no value | `ui_od_read()` returned false: the entry is not in the object dictionary any more, or `OD.c` and `meta.c` were generated from different files | Regenerate both from the same object dictionary |
